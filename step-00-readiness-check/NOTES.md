@@ -1,6 +1,6 @@
 # Step 00: Readiness Check — Notes
 
-Not graded. Status (2026-12-04): **Readiness exercises completed; final Git submission pending.**
+Not graded. Status (2026-12-04): **Readiness check complete; committed (a0d6fe9), tagged `step-00-done` and pushed to my fork.**
 
 ## Environment
 
@@ -23,7 +23,7 @@ Key: **Executed** means I ran the practical test myself. **Assisted** means I wr
 
 | # | Check | Passed? | How | What I read |
 | --- | --- | --- | --- | --- |
-| 1 | Git and GitHub | Pending | Fork, clone and remotes verified (executed). The commit of this file, the `step-00-done` tag and the push are still to do in GitHub Desktop | — |
+| 1 | Git and GitHub | Yes | Executed: fork, clone and remotes verified; read the NOTES.md diff, committed `a0d6fe9`, tagged `step-00-done` and pushed in GitHub Desktop; commit and tag verified on `origin` | — |
 | 2 | The terminal | Yes | Executed: set `STOCKROOM_ENV` in PowerShell and it printed `dev`; a newly opened window printed nothing. Explanation (process-level variables don't carry into a new process) assisted | To revisit: 13.2, field guide F0 |
 | 3 | Reading TypeScript | Yes (assisted) | All three answers assisted | To revisit: 14.4, 14.5, 14.8 |
 | 4 | HTTP, JSON and APIs | Yes | Executed: `curl.exe -i` returned `HTTP/1.1 200 OK`, `content-type: application/json; charset=utf-8` and `"default_branch": "main"`. The 404 and Bearer-header answers were assisted | To revisit: 14.7 |
