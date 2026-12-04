@@ -1,0 +1,8 @@
+{
+  // Type-checks the tests, which also see the cloudflare:test and cloudflare:workers modules.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/vitest-plugin/types", "../worker-configuration.d.ts", "node"]
+  },
+  "include": ["./**/*.ts", "../src/**/*.ts"]
+}
