@@ -1,0 +1,82 @@
+// Which Neon branch a script talks to, and the checks before it does. Shared by migrate.ts
+// and seed-company.ts. Connection strings come from git-ignored files and are never printed.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type pg from "pg";
+
+export type Target = "dev" | "test" | "live";
+// `timeline` is the Neon branch's timeline id, recorded once in the same git-ignored file after
+// the learner confirmed the branch in the Neon Console. Unlike a host name, it cannot be
+// pasted for the wrong branch by accident: the database itself reports it.
+export const TARGETS: Record<Target, { file: string; key: string; timeline: string }> = {
+  dev: { file: ".dev.vars", key: "DATABASE_URL", timeline: "DEV_NEON_TIMELINE_ID" },
+  test: { file: ".env.test", key: "TEST_DATABASE_URL", timeline: "TEST_NEON_TIMELINE_ID" },
+  live: { file: ".env.live", key: "LIVE_DATABASE_URL", timeline: "LIVE_NEON_TIMELINE_ID" },
+};
+
+export function isTarget(value: string | undefined): value is Target {
+  return value !== undefined && value in TARGETS;
+}
+
+function readValue(target: Target, key: string): string | undefined {
+  const path = join(import.meta.dirname, "..", TARGETS[target].file);
+  if (!existsSync(path)) return undefined;
+  const line = readFileSync(path, "utf8").split(/\r?\n/).find((l) => l.startsWith(`${key}=`));
+  const value = line?.slice(key.length + 1).trim();
+  return value && !value.startsWith("PASTE_") ? value : undefined;
+}
+
+function readConnectionString(target: Target): string | undefined {
+  return readValue(target, TARGETS[target].key);
+}
+
+/**
+ * Second identity check, after connecting: the branch Postgres says it is must be the one
+ * recorded for this target. Run it before any change. Returns a short hint for the log.
+ */
+export async function verifyBranch(client: pg.Client, target: Target): Promise<string> {
+  const expected = readValue(target, TARGETS[target].timeline);
+  if (!expected) throw new Error(`${TARGETS[target].file} has no ${TARGETS[target].timeline}; record the branch's timeline id first.`);
+  const actual = (await client.query<{ t: string | null }>("SELECT current_setting('neon.timeline_id', true) AS t")).rows[0]?.t ?? "";
+  if (actual !== expected) {
+    throw new Error(`Refusing: this database reports timeline ...${actual.slice(-6)}, not the recorded ${target} timeline ...${expected.slice(-6)}.`);
+  }
+  return `...${actual.slice(-6)}`;
+}
+
+/** The Neon compute endpoint id (ep-...), which is different for every branch. */
+function endpointOf(connectionString: string): string {
+  return new URL(connectionString).hostname.split(".")[0] ?? "";
+}
+
+/** Same rule as src/db/client.ts: always verify the server's certificate. */
+function strictTls(connectionString: string): string {
+  const url = new URL(connectionString);
+  url.searchParams.set("sslmode", "verify-full");
+  url.searchParams.delete("uselibpqcompat");
+  return url.toString();
+}
+
+/**
+ * The connection string for `target`, after the identity check: refuse if another target's
+ * file points at the same Neon endpoint (a string copied for the wrong branch).
+ */
+export function connectTo(target: Target): { connectionString: string; endpointHint: string } {
+  const connectionString = readConnectionString(target);
+  if (!connectionString) throw new Error(`No connection string in ${TARGETS[target].file} (${TARGETS[target].key}).`);
+  const endpoint = endpointOf(connectionString);
+  for (const other of Object.keys(TARGETS) as Target[]) {
+    if (other === target) continue;
+    const otherString = readConnectionString(other);
+    if (otherString && endpointOf(otherString) === endpoint) {
+      throw new Error(`Refusing: ${target} and ${other} point at the same Neon endpoint. Fix the credential files.`);
+    }
+  }
+  return { connectionString: strictTls(connectionString), endpointHint: `...${endpoint.slice(-6)}` };
+}
+
+/** Error text without anything that could identify the database host or carry a password. */
+export function safeMessage(error: unknown): string {
+  return (error as Error).message.replace(/postgres(ql)?:\/\/\S+/g, "[connection string]").replace(/\S*neon\.tech\S*/g, "[neon host]");
+}

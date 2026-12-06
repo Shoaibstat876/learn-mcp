@@ -1,0 +1,12 @@
+# Copy this file to .dev.vars (which git ignores) for `npm run dev` and `npm run migrate:dev`,
+# then fill in local values. Never put a real value in this example file.
+
+# Neon connection string for your DEV branch (step-05-dev), direct connection (pooling off).
+# Production uses a Wrangler secret on the step-05 branch; tests use .env.test (step-05-test).
+DATABASE_URL=postgresql://ROLE:PASSWORD@ep-EXAMPLE.REGION.aws.neon.tech/neondb?sslmode=require
+
+# A long random value, different from production. Generate one, for example: npx auth secret
+BETTER_AUTH_SECRET=replace-with-a-long-random-local-value
+
+# Local dev runs on this origin; it overrides the production URL in wrangler.jsonc.
+BETTER_AUTH_URL=http://localhost:8787
