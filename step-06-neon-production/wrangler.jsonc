@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while graded.
+  "name": "learn-mcp-step-06",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on
+  // by default for compatibility dates from 2026-08-04.
+  "compatibility_date": "2026-12-06",
+  "observability": {
+    "logs": { "enabled": true }
+  },
+  // The Worker's public origin: Better Auth's base URL, the OAuth issuer and the /mcp resource.
+  // Local dev overrides it in .dev.vars (http://localhost:8787); tests override it in vitest.config.ts.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-06.shoaibstar876.workers.dev"
+  },
+  // Since step 05 there is no KV namespace: the notes are gone and business data lives in Neon.
+  //
+  // Better Auth's data (users, sessions, OAuth clients, companies, members) in D1, used only
+  // for auth. learn-mcp-step-06-auth (Step 06's own, never Step 05's) is created by hand in the
+  // dashboard. Local dev and tests use Wrangler's local D1, so they never touch the real database.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-06-auth",
+      "database_id": "a97d187b-7c85-4b26-babe-b3730d3ef7c3",
+      // Generated with `npx auth generate`; reviewed by hand before it is applied anywhere.
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The business data: Neon's step-06 branch through Hyperdrive, which pools connections and
+  // signs in as the connector role (no BYPASSRLS). Query caching is OFF on this config: a cache
+  // keys on the SQL text, not on the company set in the transaction (book lesson 19.9).
+  // Locally there is no Hyperdrive: `npm run dev` and the tests pass a direct connection string
+  // through CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE, read from git-ignored files.
+  // Never put a localConnectionString here: it would hold a password.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // learn-mcp-step-06: step-06 branch, user app_connector, caching disabled.
+      "id": "44c2ecb881d64c8b88ac2c15b8a8a05d"
+    }
+  ]
+}

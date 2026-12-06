@@ -1,0 +1,121 @@
+import { env } from "cloudflare:workers";
+import pg from "pg";
+import { COPY_STATEMENTS } from "../scripts/seed-sql.ts";
+import { callTool, type McpResponse, type ToolResult } from "./mcp";
+
+// Test-only set-up on the step-06-test branch as its OWNER role (env.TEST_OWNER_DATABASE_URL),
+// which has BYPASSRLS on Neon. The tools under test never use it: they go through HYPERDRIVE
+// as the connector role, under row-level security.
+
+export async function withWriteClient<T>(work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: env.TEST_OWNER_DATABASE_URL });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+/** Runs `work` as the owner in a transaction that is ALWAYS rolled back (for planted bugs). */
+export async function withOwnerRollback<T>(work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: env.TEST_OWNER_DATABASE_URL });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    return await work(client);
+  } finally {
+    await client.query("ROLLBACK").catch(() => {});
+    await client.end().catch(() => {});
+  }
+}
+
+/** A connection as the connector role through the HYPERDRIVE binding, with NO company set. */
+export async function withRawConnector<T>(work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: env.HYPERDRIVE.connectionString });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    return await work(client);
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
+/** The ten business tables: everything with an org_id column. */
+export const BUSINESS_TABLES = [
+  "public.categories", "public.customers", "public.products", "public.orders", "public.order_items",
+  "staging.flat_sales", "staging.sales_lines_1nf", "staging.orders_2nf", "staging.products_2nf", "staging.order_lines_2nf",
+] as const;
+
+/** Text that exists only in the victim company's data: if a tool ever shows it to another company, that is a leak. */
+export const VICTIM_MARKERS = ["Victim Secret Customer", "victim@secret.example", "VICTIM-SECRET-1", "Victimville"] as const;
+
+/** Seeds a company and adds rows only it has (in the normalized tables and the old spreadsheet). */
+export function seedVictim(orgId: string): Promise<void> {
+  return withWriteClient(async (client) => {
+    for (const [, sql] of COPY_STATEMENTS) await client.query(sql, [orgId]);
+    const customer = await client.query<{ id: number }>(
+      "INSERT INTO public.customers (org_id, name, email, city) VALUES ($1, 'Victim Secret Customer', 'victim@secret.example', 'Victimville') RETURNING customer_id AS id",
+      [orgId],
+    );
+    const order = await client.query<{ id: number }>(
+      "INSERT INTO public.orders (org_id, order_ref, customer_id, order_date) VALUES ($1, 'VICTIM-SECRET-1', $2, '2026-11-30') RETURNING order_id AS id",
+      [orgId, customer.rows[0]?.id],
+    );
+    await client.query("INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price) VALUES ($1, $2, 1, 999, 1.00)", [orgId, order.rows[0]?.id]);
+    await client.query(
+      `INSERT INTO staging.flat_sales VALUES ($1, 100000, 'VICTIM-SECRET-1', '2026-11-30', 'Victim Secret Customer',
+         'victim@secret.example', 'Victimville', 'Black Tea 1kg', 'Beverages', '1.00', '999')`,
+      [orgId],
+    );
+  });
+}
+
+/** Gives a synthetic test company its own copy of the demo sales, as scripts/seed-company.ts does. */
+export function seedCompany(orgId: string): Promise<void> {
+  return withWriteClient(async (client) => {
+    for (const [, sql] of COPY_STATEMENTS) await client.query(sql, [orgId]);
+  });
+}
+
+/** Deletes one company's largest order, so its answers differ from every other company's. */
+export function deleteOrder(orgId: string, orderRef: string): Promise<void> {
+  return withWriteClient(async (client) => {
+    await client.query(
+      "DELETE FROM public.order_items WHERE org_id = $1 AND order_id = (SELECT order_id FROM public.orders WHERE org_id = $1 AND order_ref = $2)",
+      [orgId, orderRef],
+    );
+    await client.query("DELETE FROM public.orders WHERE org_id = $1 AND order_ref = $2", [orgId, orderRef]);
+  });
+}
+
+export type Row = Record<string, string | number | null>;
+export interface Answer {
+  question: string;
+  period: { from: string; to: string };
+  rows: Row[];
+  row_count: number;
+  truncated: boolean;
+}
+
+/** Calls answer_business_question and returns its structured answer, failing on a tool error. */
+export async function ask(question: string, extra: Record<string, unknown> = {}): Promise<Answer> {
+  const response = await callTool("answer_business_question", { question, ...extra });
+  const result = response.body.result;
+  if (result === undefined || result.isError) throw new Error(`tool error: ${JSON.stringify(response.body)}`);
+  return result.structuredContent as unknown as Answer;
+}
+
+/** True when the call was refused, whether as a protocol error or as an isError tool result. */
+export function refused(response: McpResponse<ToolResult>): boolean {
+  return response.body.error !== undefined || response.body.result?.isError === true;
+}
