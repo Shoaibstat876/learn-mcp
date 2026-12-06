@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while graded.
+  "name": "learn-mcp-step-04",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on
+  // by default for compatibility dates from 2026-08-04.
+  "compatibility_date": "2026-12-05",
+  "observability": {
+    "logs": { "enabled": true }
+  },
+  // The Worker's public origin: Better Auth's base URL, the OAuth issuer and the /mcp resource.
+  // Local dev overrides it in .dev.vars (http://localhost:8787); tests override it in vitest.config.ts.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-04.shoaibstar876.workers.dev"
+  },
+  // The per-user notes, in the learn-mcp-step-04-notes namespace (Step 04's own, never Step 03's).
+  // Created by hand in the dashboard. Local dev and tests use Wrangler's simulated KV,
+  // so they never touch the real namespace.
+  "kv_namespaces": [
+    { "binding": "NOTES", "id": "bc797ca1386f4869a179b306496c2986" }
+  ],
+  // Better Auth's data (users, sessions, OAuth clients, companies, members) in D1, used only
+  // for auth. learn-mcp-step-04-auth was created by hand in the dashboard. Local dev and tests
+  // use Wrangler's local D1, so they never touch the real database.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-04-auth",
+      "database_id": "faaa834c-9a4d-47fb-b0bb-d5832f2a4c13",
+      // Generated with `npx auth generate`; reviewed by hand before it is applied anywhere.
+      "migrations_dir": "migrations"
+    }
+  ]
+}
