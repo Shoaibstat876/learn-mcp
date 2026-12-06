@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while graded.
+  "name": "learn-mcp-step-07",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on
+  // by default for compatibility dates from 2026-08-04.
+  "compatibility_date": "2026-12-06",
+  "observability": {
+    "logs": { "enabled": true }
+  },
+  // The Worker's public origin: Better Auth's base URL, the OAuth issuer and the /mcp resource.
+  // Local dev overrides it in .dev.vars (http://localhost:8787); tests override it in vitest.config.ts.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-07.shoaibstar876.workers.dev"
+  },
+  // Per-company settings cache (step 07): keys are always built with tenantKey(), e.g.
+  // org:<orgId>:settings. Neon stays the source of truth; this is only a cache.
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS_KV",
+      // learn-mcp-step-07-settings, created by hand in the dashboard.
+      "id": "b8d3f32eade1445096d2fa205a82466f"
+    }
+  ],
+  //
+  // Better Auth's data (users, sessions, OAuth clients, companies, members) in D1, used only
+  // for auth. learn-mcp-step-07-auth (Step 07's own, never Step 06's) is created by hand in the
+  // dashboard. Local dev and tests use Wrangler's local D1, so they never touch the real database.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-07-auth",
+      // learn-mcp-step-07-auth, created by hand in the dashboard (Step 07's own database).
+      "database_id": "2dfb25b0-17a8-48a5-87c0-258a0ac81c2e",
+      // Generated with `npx auth generate`; reviewed by hand before it is applied anywhere.
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The business data: Neon's step-07 branch through Hyperdrive, which pools connections and
+  // signs in as the connector role (no BYPASSRLS). Query caching is OFF on this config: a cache
+  // keys on the SQL text, not on the company set in the transaction (book lesson 19.9).
+  // Locally there is no Hyperdrive: `npm run dev` and the tests pass a direct connection string
+  // through CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE, read from git-ignored files.
+  // Never put a localConnectionString here: it would hold a password.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // learn-mcp-step-07: step-07 branch, database neondb, user app_connector, caching disabled.
+      "id": "efb20b642b8942f19e851dd0cf1230d5"
+    },
+    {
+      // The enterprise tier's own database (stockroom_enterprise on the step-07 branch), reached
+      // only through the tenant router (src/db/tenant-db.ts). Same connector role, caching OFF.
+      "binding": "HYPERDRIVE_ENTERPRISE",
+      // learn-mcp-step-07-enterprise: step-07 branch, database stockroom_enterprise, user app_connector, caching disabled.
+      "id": "f7013b76570c4d42ba1c12909e34ec1d"
+    }
+  ]
+}
