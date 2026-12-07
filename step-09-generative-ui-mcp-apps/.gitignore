@@ -1,0 +1,3 @@
+# Build output of npm run build:widgets (regenerated before dev, test, typecheck and deploy).
+src/widgets/bundles.generated.ts
+widgets/dist/
