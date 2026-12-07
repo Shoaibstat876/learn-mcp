@@ -1,0 +1,68 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while graded.
+  "name": "learn-mcp-step-08",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on
+  // by default for compatibility dates from 2026-08-04.
+  "compatibility_date": "2026-12-07",
+  "observability": {
+    "logs": { "enabled": true }
+  },
+  // The Worker's public origin: Better Auth's base URL, the OAuth issuer and the /mcp resource.
+  // Local dev overrides it in .dev.vars (http://localhost:8787); tests override it in vitest.config.ts.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-08.shoaibstar876.workers.dev",
+    // Which embedder turns text into vectors (step 08): "bge-m3" (Workers AI, the real model) in
+    // production. The tests set "test", a deterministic embedder that needs no network.
+    "EMBEDDER": "bge-m3"
+  },
+  // Workers AI (step 08): embeds questions and new policy passages with @cf/baai/bge-m3.
+  // The binding calls Cloudflare's servers even from `wrangler dev`, so it is never used by the
+  // tests (remoteBindings: false in vitest.config.ts) and is paid for only within the daily
+  // free allowance of Neurons on Workers Free (further calls fail instead of being billed).
+  "ai": { "binding": "AI" },
+  // Per-company settings cache (step 07): keys are always built with tenantKey(), e.g.
+  // org:<orgId>:settings. Neon stays the source of truth; this is only a cache.
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS_KV",
+      // learn-mcp-step-08-settings, created by hand in the dashboard. Placeholder until then.
+      "id": "f53ce175646b4a9c8c48da3a660f5c99"
+    }
+  ],
+  //
+  // Better Auth's data (users, sessions, OAuth clients, companies, members) in D1, used only
+  // for auth. learn-mcp-step-08-auth (Step 08's own, never Step 07's) is created by hand in the
+  // dashboard. Local dev and tests use Wrangler's local D1, so they never touch the real database.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-08-auth",
+      // learn-mcp-step-08-auth, created by hand in the dashboard. Placeholder until then.
+      "database_id": "d991b942-db64-4057-bbe1-d516bb8b50f1",
+      // Generated with `npx auth generate`; reviewed by hand before it is applied anywhere.
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The business data: Neon's step-08 branch through Hyperdrive, which pools connections and
+  // signs in as the connector role (no BYPASSRLS). Query caching is OFF on this config: a cache
+  // keys on the SQL text, not on the company set in the transaction (book lesson 19.9).
+  // Locally there is no Hyperdrive: `npm run dev` and the tests pass a direct connection string
+  // through CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE, read from git-ignored files.
+  // Never put a localConnectionString here: it would hold a password.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // learn-mcp-step-08: step-08 branch, database neondb, user app_connector, caching disabled.
+      "id": "f899ebd828e544a3903f936cd2890da8"
+    },
+    {
+      // The enterprise tier's own database (stockroom_enterprise on the step-08 branch), reached
+      // only through the tenant router (src/db/tenant-db.ts). Same connector role, caching OFF.
+      "binding": "HYPERDRIVE_ENTERPRISE",
+      // learn-mcp-step-08-enterprise: step-08 branch, database stockroom_enterprise, user app_connector, caching disabled.
+      "id": "deffd90a6e3043d599a287e11970f4ae"
+    }
+  ]
+}

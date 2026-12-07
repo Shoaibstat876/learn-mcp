@@ -1,0 +1,37 @@
+# Step 08 CI: the retrieval question set (evals/retrieval.json) on every change to the step.
+# It needs no secrets, no database and no network beyond npm: the deterministic test embedder
+# stands in for bge-m3, and the eval ranks in memory exactly as the SQL does. It fails the build if
+# "found in the top three" or "correct abstentions" drop below evals/baseline.json.
+# The Neon-backed suite (npm test) runs locally against the step-08-test branch, never here.
+name: step-08 retrieval
+
+on:
+  push:
+    paths:
+      - "step-08-semantic-search-pgvector/**"
+      - ".github/workflows/step-08-retrieval.yml"
+  pull_request:
+    paths:
+      - "step-08-semantic-search-pgvector/**"
+      - ".github/workflows/step-08-retrieval.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  retrieval:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-08-semantic-search-pgvector
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.23.0"
+          cache: npm
+          cache-dependency-path: step-08-semantic-search-pgvector/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run test:offline
+      - run: npm run eval:retrieval:ci
