@@ -1,0 +1,49 @@
+/* One small stylesheet for all three widgets. Colours and fonts come from the host's CSS
+   variables (set by useHostStyles) with our own fallbacks, so the widget follows the chat's
+   light or dark theme. Nothing is loaded from outside: the resource declares no CSP domains. */
+:root {
+  --ink: var(--color-text-primary, #16181d);
+  --sub: var(--color-text-secondary, #5a6270);
+  --line: var(--color-border-primary, #dfe3e8);
+  --bg: var(--color-background-primary, transparent);
+  --card: var(--color-background-secondary, #f6f7f9);
+  --accent: #2f6fdf;
+  --danger: #c0392b;
+  --ok: #1e7d4a;
+  color-scheme: light dark;
+}
+[data-theme="dark"] {
+  --ink: var(--color-text-primary, #eceef2);
+  --sub: var(--color-text-secondary, #a3aab6);
+  --line: var(--color-border-primary, #3a3f48);
+  --card: var(--color-background-secondary, #22262d);
+  --accent: #7aa7ff;
+  --danger: #ff8a7a;
+  --ok: #6fd39b;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); }
+.widget { padding: 12px 14px; }
+h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+.muted { color: var(--sub); margin: 4px 0; }
+.problem { color: var(--danger); margin: 6px 0; white-space: pre-wrap; }
+.success { color: var(--ok); margin: 6px 0; }
+.summary { color: var(--sub); margin: 0 0 8px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--sub); font-weight: 600; font-size: 12px; }
+td.num, th.num { text-align: right; }
+button, select, input { font: inherit; color: inherit; }
+button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: 0.55; cursor: default; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--sub); }
+select, input { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+.lines { display: grid; gap: 6px; }
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 90px auto; gap: 6px; align-items: end; }
+.chart text { fill: var(--sub); font-size: 11px; }
+.chart .bar { fill: var(--accent); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
