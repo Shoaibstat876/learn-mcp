@@ -1,0 +1,39 @@
+# Step 13 CI: the checks that need no database, no Cloudflare account and no secrets, on every
+# change to the step. It type-checks the Worker, the tests and the widgets, then runs
+#   - the queue consumer's offline tests and the UserState Durable Object tests in the Workers
+#     runtime (vitest.offline.config.ts: both Hyperdrive bindings point at an address nothing
+#     listens on, so nothing reaches Neon), and
+#   - the CSV checks, the search ranking, the widget checks and the sales-report totals in Node.js.
+# The Neon-backed suite (npm test: recording, idempotency, tenant isolation, removal and demotion
+# mid-import, the dead-letter queue, and step 13's report Workflow runs) runs locally against the step-13-test branch, never here.
+name: step-13 ci
+
+on:
+  push:
+    paths:
+      - "step-13-cloudflare-workflows/**"
+      - ".github/workflows/step-13-ci.yml"
+  pull_request:
+    paths:
+      - "step-13-cloudflare-workflows/**"
+      - ".github/workflows/step-13-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-13-cloudflare-workflows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.23.0"
+          cache: npm
+          cache-dependency-path: step-13-cloudflare-workflows/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run test:ci
