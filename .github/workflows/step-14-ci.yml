@@ -1,0 +1,41 @@
+# Step 14 CI: the checks that need no database, no Cloudflare account and no secrets, on every
+# change to the step. It type-checks the Worker, the tests and the widgets, then runs
+#   - the offline suites in the Workers runtime (vitest.offline.config.ts: both Hyperdrive bindings
+#     point at an address nothing listens on, so nothing reaches Neon), including the Tasks protocol
+#     checks (task results, tasks/get, tasks/update and tasks/cancel shapes, -32021 without Tasks)
+#     and the UserState Durable Object tests, and
+#   - the CSV checks, the search ranking, the widget checks, the sales-report totals and the task
+#     status mapping in Node.js.
+# The Neon-backed suite (npm test: tenant isolation, removal and demotion mid-run, the report
+# Workflow runs and step 14's task lifecycle) runs locally against the step-14-test branch, never here.
+name: step-14 ci
+
+on:
+  push:
+    paths:
+      - "step-14-tasks/**"
+      - ".github/workflows/step-14-ci.yml"
+  pull_request:
+    paths:
+      - "step-14-tasks/**"
+      - ".github/workflows/step-14-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: step-14-tasks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.23.0"
+          cache: npm
+          cache-dependency-path: step-14-tasks/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run test:ci

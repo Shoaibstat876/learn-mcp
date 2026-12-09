@@ -1,0 +1,58 @@
+{
+  "name": "learn-mcp-step-14",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "scripts": {
+    "build:widgets": "node scripts/build-widgets.ts",
+    "build:skills": "node scripts/build-skills.ts",
+    "dev": "npm run build:widgets && npm run build:skills && node scripts/dev.ts",
+    "deploy": "npm run build:widgets && npm run build:skills && wrangler deploy",
+    "test": "npm run build:widgets && npm run build:skills && vitest run --maxWorkers=2 && vitest run --config vitest.offline.config.ts && node --test test-node/migrate.test.ts test-node/dates-and-identity.test.ts test-node/search.test.ts test-node/widgets.test.ts test-node/csv-import.test.ts test-node/report-summary.test.ts test-node/report-tasks.test.ts",
+    "test:widgets": "npm run build:widgets && node --test test-node/widgets.test.ts",
+    "test:offline": "node --test test-node/search.test.ts",
+    "test:state": "vitest run --config vitest.offline.config.ts",
+    "test:ci": "npm run build:widgets && npm run build:skills && vitest run --config vitest.offline.config.ts && node --test test-node/csv-import.test.ts test-node/search.test.ts test-node/widgets.test.ts test-node/report-summary.test.ts test-node/report-tasks.test.ts",
+    "typecheck": "npm run build:widgets && npm run build:skills && wrangler types && tsc && tsc -p test && tsc -p widgets",
+    "migrate:test": "node scripts/migrate.ts test",
+    "migrate:live": "node scripts/migrate.ts live",
+    "migrate:status": "node scripts/migrate.ts test status && node scripts/migrate.ts live status",
+    "seed:live": "node scripts/seed-company.ts live",
+    "embed": "node scripts/embed.ts",
+    "eval:retrieval": "node scripts/eval-retrieval.ts --embedder bge-m3",
+    "eval:retrieval:ci": "node scripts/eval-retrieval.ts --embedder test --check"
+  },
+  "dependencies": {
+    "@better-auth/cimd": "1.7.29",
+    "@better-auth/core": "1.7.29",
+    "@better-auth/mcp": "1.7.29",
+    "@better-auth/oauth-provider": "1.7.29",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/server": "2.4.0",
+    "agents": "0.34.1",
+    "better-auth": "1.7.29",
+    "better-call": "1.4.6",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.3",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "auth": "1.7.29",
+    "kysely": "0.29.9",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vite-plugin-singlefile": "2.3.4",
+    "vitest": "5.1.2",
+    "wrangler": "4.171.0"
+  }
+}
