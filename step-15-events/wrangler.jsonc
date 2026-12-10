@@ -1,0 +1,152 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while graded.
+  "name": "learn-mcp-step-15",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on
+  // by default for compatibility dates from 2026-08-04.
+  "compatibility_date": "2026-12-09",
+  "observability": {
+    "logs": { "enabled": true }
+  },
+  // The Worker's public origin: Better Auth's base URL, the OAuth issuer and the /mcp resource.
+  // Local dev overrides it in .dev.vars (http://localhost:8787); tests override it in vitest.config.ts.
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-15.shoaibstar876.workers.dev",
+    // Which embedder turns text into vectors (step 08): "bge-m3" (Workers AI, the real model) in
+    // production. The tests set "test", a deterministic embedder that needs no network.
+    "EMBEDDER": "bge-m3"
+  },
+  // Workers AI (step 08): embeds questions and new policy passages with @cf/baai/bge-m3.
+  // The binding calls Cloudflare's servers even from `wrangler dev`, so it is never used by the
+  // tests (remoteBindings: false in vitest.config.ts) and is paid for only within the daily
+  // free allowance of Neurons on Workers Free (further calls fail instead of being billed).
+  "ai": { "binding": "AI" },
+  // Per-company settings cache (step 07): keys are always built with tenantKey(), e.g.
+  // org:<orgId>:settings. Neon stays the source of truth; this is only a cache.
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS_KV",
+      // learn-mcp-step-15-settings, step 15's own.
+      "id": "9b13a4491c4f47e6bdcd9d86a3439126"
+    }
+  ],
+  //
+  // Better Auth's data (users, sessions, OAuth clients, companies, members) in D1, used only
+  // for auth. learn-mcp-step-15-auth (Step 15's own, never Step 14's) is created with Wrangler in B2.
+  // Local dev and tests use Wrangler's local D1, so they never touch the real database.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "learn-mcp-step-15-auth",
+      // learn-mcp-step-15-auth, step 15's own.
+      "database_id": "0b6843e7-25fc-4287-aa8a-eb4e1a4c7e97",
+      // Generated with `npx auth generate`; reviewed by hand before it is applied anywhere.
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The business data: Neon's step-15 branch through Hyperdrive, which pools connections and
+  // signs in as the connector role (no BYPASSRLS). Query caching is OFF on this config: a cache
+  // keys on the SQL text, not on the company set in the transaction (book lesson 19.9).
+  // Locally there is no Hyperdrive: `npm run dev` and the tests pass a direct connection string
+  // through CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE, read from git-ignored files.
+  // Never put a localConnectionString here: it would hold a password.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // learn-mcp-step-15: step-15 branch, database neondb, user app_connector, caching disabled.
+      "id": "0f8cecd4fe1c48cb9bc35c4815c1d871"
+    },
+    {
+      // The enterprise tier's own database (stockroom_enterprise on the step-15 branch), reached
+      // only through the tenant router (src/db/tenant-db.ts). Same connector role, caching OFF.
+      "binding": "HYPERDRIVE_ENTERPRISE",
+      // learn-mcp-step-15-enterprise: step-15 branch, database stockroom_enterprise, user app_connector, caching disabled.
+      "id": "1171e1150c5a4b02b1f1a0456a4cc641"
+    }
+  ],
+  // Step 11: per-user state (a draft order and a write rate limit) in a Durable Object, one per
+  // signed-in user in their company, named org:<orgId>:user:<userId> by tenantObjectName().
+  // The /mcp handler stays stateless; only this object holds state between tool calls.
+  "durable_objects": {
+    "bindings": [{ "name": "USER_STATE", "class_name": "UserState" }]
+  },
+  // SQLite-backed storage: the default for new classes, and the only kind on Workers Free.
+  // Step 15 has its own Worker, so this is its own UserState class and storage, not step 14's.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserState"] }],
+  // Step 12: background order imports with Cloudflare Queues. Both queues are step 15's own
+  // (created in B2 for step 15): a queue has one consumer, so a name shared with a later step
+  // would let that step take these messages.
+  "queues": {
+    // bulk_import_orders sends each batch of up to 50 rows here as one message.
+    "producers": [
+      { "binding": "ORDER_IMPORTS", "queue": "learn-mcp-step-15-order-imports" },
+      // Step 15: business events (order.created, sales.threshold_reached), sent after the order's
+      // transaction commits, by the tools, the import consumer and UserState's recovery alarm.
+      { "binding": "EVENTS", "queue": "learn-mcp-step-15-events" }
+    ],
+    "consumers": [
+      {
+        // This Worker's queue() handler records the rows (src/imports/consumer.ts).
+        "queue": "learn-mcp-step-15-order-imports",
+        // Up to 2 messages (100 rows) per call, so each call stays short and holds one
+        // database connection at a time.
+        "max_batch_size": 2,
+        // Don't wait longer than 5 s to fill a batch: a small import starts at once.
+        "max_batch_timeout": 5,
+        // A message that fails 3 more times (database or D1 unreachable) goes to the dead-letter queue.
+        "max_retries": 3,
+        // Used only if a message is retried without its own delay; the consumer sets 10 s, 20 s, 40 s.
+        "retry_delay": 10,
+        // At most 2 consumer calls at once: with the connector role's 20-connection limit and /mcp
+        // traffic beside it, imports must not crowd out the tools (step 11's burst failures).
+        "max_concurrency": 2,
+        "dead_letter_queue": "learn-mcp-step-15-order-imports-dlq"
+      },
+      {
+        // The dead-letter queue's own consumer settles its messages' rows as failed, so an import
+        // whose batch ran out of retries still finishes. Without a consumer, Cloudflare deletes
+        // dead letters after four days and the import would wait forever.
+        "queue": "learn-mcp-step-15-order-imports-dlq",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        // More patience here: these only write "failed" rows, and there is no queue after this one.
+        "max_retries": 10,
+        "retry_delay": 60,
+        "max_concurrency": 1
+      },
+      {
+        // Step 15: delivers each event to every subscribed member's UserState, then marks it
+        // published (src/events/consumer.ts). Idempotent: each user's object ignores an eventId it has.
+        "queue": "learn-mcp-step-15-events",
+        "max_batch_size": 10,
+        "max_batch_timeout": 2,
+        // After 3 more failed tries the message goes to the events dead-letter queue.
+        "max_retries": 3,
+        "retry_delay": 10,
+        "max_concurrency": 2,
+        "dead_letter_queue": "learn-mcp-step-15-events-dlq"
+      },
+      {
+        // Its consumer marks the events dead_lettered, so the recovery alarm stops resending them
+        // and the failure is visible in the outbox (and in the logs).
+        "queue": "learn-mcp-step-15-events-dlq",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 10,
+        "retry_delay": 60,
+        "max_concurrency": 1
+      }
+    ]
+  },
+  // Step 13: durable jobs with Cloudflare Workflows, in the same Worker as /mcp. One instance per
+  // year-end sales report (src/reports/workflow.ts), started by start_sales_report and followed by
+  // get_report_status and approve_report. The name is step 15's own, so no other step shares it.
+  "workflows": [
+    {
+      "name": "learn-mcp-step-15-sales-report",
+      "binding": "SALES_REPORTS",
+      "class_name": "SalesReportWorkflow"
+    }
+  ]
+}
