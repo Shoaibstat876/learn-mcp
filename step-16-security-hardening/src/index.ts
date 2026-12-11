@@ -13,7 +13,7 @@ import { resolveTenant, withTenant } from "./tenant";
 
 // Step 11: the Durable Object class must be exported from the Worker's main module.
 export { UserState } from "./state/user-state";
-// Step 13: the Workflow class must be exported from the main module too (wrangler.jsonc "workflows").
+// Step 13: the Workflow class must be exported from the main module too (cloudflare.config.ts "exports").
 export { SalesReportWorkflow } from "./reports/workflow";
 
 // Step 12: what the queue consumers read the company's placement and the user's current role

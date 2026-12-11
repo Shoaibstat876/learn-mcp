@@ -4,7 +4,7 @@
 // The token and account id come from the git-ignored file .env.ai:
 //   WORKERS_AI_ACCOUNT_ID=...   your Cloudflare account id
 //   WORKERS_AI_API_TOKEN=...    a token with Workers AI Read and Workers AI Edit only
-// Not CLOUDFLARE_API_TOKEN: Wrangler would pick that name up and use it for deploys too.
+// Not CLOUDFLARE_API_TOKEN: cf and Wrangler would pick that name up and use it for deploys too.
 // Neither value is ever printed.
 
 import { existsSync, readFileSync } from "node:fs";

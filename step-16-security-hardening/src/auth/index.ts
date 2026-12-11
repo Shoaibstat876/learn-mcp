@@ -6,7 +6,7 @@ import { countAdmins, d1Memberships, findMemberByEmail, listCompanyMembers, list
 // Built once per Worker copy. It keeps no request data: every request reads its user,
 // session and company from D1.
 if (!env.BETTER_AUTH_SECRET) {
-  throw new Error("BETTER_AUTH_SECRET is not set. Put it in .dev.vars locally, or use wrangler secret put.");
+  throw new Error("BETTER_AUTH_SECRET is not set. Put it in .dev.vars locally, or run npx cf workers secrets update BETTER_AUTH_SECRET in your own terminal.");
 }
 
 export const memberships = d1Memberships(env.DB);

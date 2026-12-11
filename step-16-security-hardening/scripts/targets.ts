@@ -10,7 +10,7 @@ export type Target = "dev" | "test" | "live";
 // the learner confirmed the branch in the Neon Console. Unlike a host name, it cannot be
 // pasted for the wrong branch by accident: the database itself reports it.
 export const TARGETS: Record<Target, { file: string; key: string; enterpriseKey: string; timeline: string }> = {
-  // Not .dev.vars: wrangler dev loads that file into the local Worker, which must never hold
+  // Not .dev.vars: cf dev loads that file into the local Worker, which must never hold
   // the owner's connection string. The Worker reaches the dev branch only as the connector.
   dev: { file: ".env.dev", key: "DEV_DATABASE_URL", enterpriseKey: "DEV_ENTERPRISE_DATABASE_URL", timeline: "DEV_NEON_TIMELINE_ID" },
   test: { file: ".env.test", key: "TEST_DATABASE_URL", enterpriseKey: "TEST_ENTERPRISE_DATABASE_URL", timeline: "TEST_NEON_TIMELINE_ID" },

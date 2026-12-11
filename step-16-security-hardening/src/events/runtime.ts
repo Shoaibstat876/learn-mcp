@@ -10,7 +10,7 @@ import type { EventWatcher } from "./outbox";
 // Step 15: the real bindings behind the events code. Tools and consumers use these; tests pass
 // their own sender, watcher or deliverer to see exactly what happens.
 
-/** The EVENTS queue binding (wrangler.jsonc). */
+/** The EVENTS queue binding (cloudflare.config.ts). */
 export const eventSender: EventSender = {
   async send(message) {
     await env.EVENTS.send(message, { contentType: "json" });

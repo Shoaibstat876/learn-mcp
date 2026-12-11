@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 import { connectorUrl } from "./scripts/connector.ts";
 import { tenantDatabases } from "./scripts/targets.ts";
 
-// Runs the tests inside the Workers runtime, using the same wrangler config as the deployed Worker,
+// Runs the tests inside the Workers runtime, using the same cloudflare.config.ts as the deployed Worker,
 // with a local D1 database (migrated in test/setup.ts) for sign-in. The sales data is real
 // Postgres: the step-16-test Neon branch from .env.test (git-ignored), reset and migrated by
 // test/global-setup.ts before every run. A mock could not catch a wrong SQL statement.
@@ -30,7 +30,8 @@ export default defineConfig(async () => {
   return {
     plugins: [
       cloudflareTest({
-        wrangler: { configPath: "./wrangler.jsonc" },
+        // Step 16: reads cloudflare.config.ts, like cf itself.
+        config: true,
         // Step 08: the AI binding is never called from tests (the test embedder stands in), and no
         // binding reaches Cloudflare's servers, so tests need no network to Cloudflare and no login.
         remoteBindings: false,

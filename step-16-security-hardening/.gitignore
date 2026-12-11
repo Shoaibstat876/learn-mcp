@@ -3,3 +3,12 @@ src/widgets/bundles.generated.ts
 widgets/dist/
 # Build output of npm run build:skills (regenerated before dev, test, typecheck and deploy).
 src/skills/shared-files.generated.ts
+
+# Local state and secrets (added by cf migrate): never commit these.
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+.cloudflare/
+node_modules/

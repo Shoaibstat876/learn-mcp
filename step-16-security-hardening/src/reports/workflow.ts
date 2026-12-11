@@ -18,7 +18,7 @@ import { SAFE_ID, TenantEnvelopeSchema, tenantKey, type PlacementLookup } from "
 import { buildSummary, PageLineSchema, periodOf, type PageLine, type ReportSummary } from "./summary";
 
 // Step 13: the generate_sales_report Workflow, defined and bound in the same Worker that serves
-// /mcp (wrangler.jsonc "workflows", exported from src/index.ts). One instance per report; its id is
+// /mcp (cloudflare.config.ts "exports", exported from src/index.ts). One instance per report; its id is
 // the report's run_id. Each step.do below is a durable step: its result is saved, a finished step
 // is not run again after a crash or redeploy, and a failed step is retried.
 //
@@ -330,7 +330,7 @@ export async function runReport(params: ReportParams, step: WorkflowStep, deps: 
 
 const workerDeps: ReportDeps = { memberships, placements: neonPlacements };
 
-/** The class wrangler.jsonc binds as SALES_REPORTS (Workflow "learn-mcp-step-16-sales-report"). */
+/** The class cloudflare.config.ts binds as SALES_REPORTS (Workflow "learn-mcp-step-16-sales-report"). */
 export class SalesReportWorkflow extends WorkflowEntrypoint<Env, ReportParams> {
   override async run(event: Readonly<WorkflowEvent<ReportParams>>, step: WorkflowStep): Promise<RunOutcome> {
     // Malformed params can never become valid: fail at once, before any step.

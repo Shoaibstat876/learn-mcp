@@ -26,7 +26,7 @@ const workersAiEmbedder: Embedder = {
 };
 
 export function workerEmbedder(): Embedder {
-  // String(): `wrangler types` types the var as its configured value, "bge-m3".
+  // String(): `cf workers types` types the var as its configured value, "bge-m3".
   return String(env.EMBEDDER) === "test" ? testEmbedder : workersAiEmbedder;
 }
 

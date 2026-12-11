@@ -415,6 +415,11 @@ export class UserState extends DurableObject<Env> {
 
 /** The signed-in user's own object. The only way the server reaches a UserState. */
 export function userStateFor(tenant: Pick<Tenant, "orgId" | "userId">): DurableObjectStub<UserState> {
-  const namespace = env.USER_STATE;
+  // Step 16: cf types a by-name Durable Object binding (cloudflare.config.ts USER_STATE, worker
+  // "learn-mcp-step-16") as DurableObjectStub<undefined>, because a name can't carry the class.
+  // The binding really is this Worker's UserState, so this cast restores the type only; runtime
+  // behaviour is the same as step 15. (cf's suggested alternative, `exports.UserState`, changes
+  // the runtime path, so it is left for a separate change.)
+  const namespace = env.USER_STATE as unknown as DurableObjectNamespace<UserState>;
   return namespace.get(namespace.idFromName(tenantObjectName(tenant)));
 }

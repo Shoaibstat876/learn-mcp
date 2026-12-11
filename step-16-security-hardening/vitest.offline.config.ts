@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 // Step 11: the Durable Object tests that need no database and no network (npm run test:state).
 // Step 12 adds the queue consumer's offline tests (test/offline/) and the tenant-helper unit tests;
 // CI runs this configuration (npm run test:ci), never the Neon-backed suite.
-// They run in the Workers runtime with the real UserState class from wrangler.jsonc, on local
+// They run in the Workers runtime with the real UserState class from cloudflare.config.ts, on local
 // Durable Object storage. npm test runs this configuration as well as the full suite
 // (vitest.config.ts), which leaves out test/offline/ and test/state/import-watch.test.ts: they need
 // the database to be unreachable, and there it answers.
@@ -19,7 +19,8 @@ process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE 
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      wrangler: { configPath: "./wrangler.jsonc" },
+      // Step 16: reads cloudflare.config.ts, like cf itself.
+      config: true,
       remoteBindings: false,
       miniflare: {
         bindings: {
