@@ -1,9 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { takeReadSlotOrThrow } from "../state/rate-limit";
 import { SkillsExtension, skillEntry, type Skill, type SkillReadResult, type SkillSource } from "@modelcontextprotocol/server/ext/skills";
 import { forTenant } from "../db/tenant-db";
 import type { Tenant } from "../tenant";
 import { loadPlaybook, PLAYBOOK_SKILL_NAME, renderPlaybookSkill } from "./playbook";
 import { SHARED_SKILL_FILES } from "./shared-files.generated";
+import { safeCode } from "../security/safe-log";
 
 // Skills over MCP (step 10), through the SDK's extension (@modelcontextprotocol/server/ext/skills).
 // The SDK answers skills/list and skills/get, serves skill files through resources/read, checks
@@ -42,7 +44,7 @@ async function playbookFiles(tenant: Tenant): Promise<{ "SKILL.md": string }> {
     return { "SKILL.md": renderPlaybookSkill(playbook) };
   } catch (error) {
     // Recoverable, and says nothing about the host, the SQL or the stored text.
-    console.error("playbook load failed", { code: (error as { code?: string }).code ?? (error as Error).name });
+    console.error("playbook load failed", { code: safeCode(error) });
     throw new Error("The company playbook could not be loaded just now. Try again in a moment.");
   }
 }
@@ -60,14 +62,18 @@ export function skillSourceFor(tenant: Tenant): SkillSource {
   const playbookEntry = async () => skillEntry(PLAYBOOK_SKILL_NAME, await ownPlaybook(), { baseUri: SKILL_BASE_URI });
 
   return {
+    // Step 16: skills/list, skills/get and skill files each take one read slot (READ_LIMIT).
     async list() {
+      await takeReadSlotOrThrow(tenant);
       return { skills: [...(await sharedSkills()), await playbookEntry()] };
     },
     async get(uri) {
+      await takeReadSlotOrThrow(tenant);
       if (uri === skillUri(PLAYBOOK_SKILL_NAME)) return playbookEntry();
       return (await sharedSkills()).find((skill) => skill.uri === uri);
     },
     async read(uri) {
+      await takeReadSlotOrThrow(tenant);
       if (!uri.startsWith(SKILL_BASE_URI)) return undefined;
       const [skill, ...rest] = uri.slice(SKILL_BASE_URI.length).split("/");
       const path = rest.join("/");

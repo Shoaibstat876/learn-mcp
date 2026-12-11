@@ -2,12 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { RECORDED_LINES_SQL } from "../db/orders";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
-import { writeLimitError } from "../state/rate-limit";
+import { readLimitError, writeLimitError } from "../state/rate-limit";
 import { DRAFT_TTL_MS, MAX_DRAFT_LINES, MAX_QUANTITY, userStateFor, type Draft } from "../state/user-state";
 import type { Tenant } from "../tenant";
 import { recordOrderWithEvents } from "../events/order-events";
 import { EventsNotReady } from "../events/outbox";
 import { CreateOrderInput, CreateOrderOutput, OrderExists, OrderProblem, eventsNotReady, orderDateProblem, type Created } from "./create-order";
+import { confirmOrAsk, shown } from "../security/confirmations";
 
 // Step 11: a draft order built over several messages. The draft lives in the signed-in user's own
 // UserState Durable Object (org:<orgId>:user:<userId>), not in the Worker's memory and not in
@@ -60,7 +61,7 @@ function leftover(left: number): string {
     : `${left} line(s) were added to the draft while it was being submitted. They were NOT recorded and are kept in your draft (view_draft shows them); submit again to record them.`;
 }
 
-export function registerDraftOrderTools(server: McpServer, tenant: Tenant): void {
+export function registerDraftOrderTools(server: McpServer, tenant: Tenant, era: "legacy" | "modern" = "modern"): void {
   server.registerTool(
     "add_to_draft",
     {
@@ -99,6 +100,9 @@ export function registerDraftOrderTools(server: McpServer, tenant: Tenant): void
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async () => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const v = view(await userStateFor(tenant).viewDraft());
       return { content: [{ type: "text", text: describe(v) }], structuredContent: v };
     },
@@ -108,15 +112,31 @@ export function registerDraftOrderTools(server: McpServer, tenant: Tenant): void
     "clear_draft",
     {
       title: "Discard my draft order",
-      description: "Throw away your draft order without recording it. Only use it when the user asks to discard the draft.",
+      description: "Throw away your draft order without recording it. Only use it when the user asks to discard the draft. The user confirms in a confirmation form (a client that can't show one is refused).",
       inputSchema: z.object({}),
       outputSchema: z.object({ cleared: z.boolean() }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async () => {
+    async (args, ctx) => {
       const limited = await writeLimitError(tenant);
       if (limited !== null) return limited;
-      const cleared = await userStateFor(tenant).clearDraft();
+      const draft = await userStateFor(tenant).viewDraft();
+      if (draft === null) return { content: [{ type: "text", text: "You had no draft order, so nothing changed." }], structuredContent: { cleared: false } };
+      // Step 16: confirm first, bound to THIS draft as it is now: if it changes after the user
+      // agreed (a line added, or submitted and a new one started), they are asked again.
+      const confirmed = await confirmOrAsk({
+        tenant,
+        tool: "clear_draft",
+        args,
+        ctx,
+        era,
+        summary: `Discard your draft order (${draft.lines.length} line${draft.lines.length === 1 ? "" : "s"}${draft.customer ? ` for ${shown(draft.customer)}` : ""}) without recording it.`,
+        bound: { draft_ref: draft.draftRef, updated_at: draft.updatedAt },
+        confirmWord: "DISCARD",
+      });
+      if (!confirmed.approved) return confirmed.result;
+      // Only the draft that was confirmed: a different one is never cleared.
+      const cleared = await userStateFor(tenant).clearDraft(draft.draftRef);
       const text = cleared ? "Your draft order was discarded. Nothing was recorded." : "You had no draft order, so nothing changed.";
       return { content: [{ type: "text", text }], structuredContent: { cleared } };
     },

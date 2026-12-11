@@ -1,6 +1,7 @@
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "agents/mcp/server";
 import { auth, memberships } from "./auth";
+import { CHALLENGE_SCOPES, effectiveScopes, parseScopeClaim } from "./auth/scopes";
 import { servePage } from "./auth/pages";
 import { neonPlacements } from "./db/tenant-db";
 import { handleEventDeadLetter, handleEventMessage } from "./events/consumer";
@@ -10,6 +11,7 @@ import { consumeBatch, handleDeadLetter, handleImportMessage, type ConsumerDeps 
 import { IMPORT_DLQ, IMPORT_QUEUE } from "./imports/messages";
 import { createServer } from "./server";
 import { resolveTenant, withTenant } from "./tenant";
+import { safeCode } from "./security/safe-log";
 
 // Step 11: the Durable Object class must be exported from the Worker's main module.
 export { UserState } from "./state/user-state";
@@ -47,7 +49,7 @@ function protectedMcp(request: Request, env: Env): Promise<Response> {
       try {
         tenant = await resolveTenant(claims, memberships, neonPlacements);
       } catch (error) {
-        console.error("tenant resolution failed", { code: (error as { code?: string }).code ?? (error as Error).name });
+        console.error("tenant resolution failed", { code: safeCode(error) });
         return tenantUnavailable();
       }
       if (tenant === null) return membershipGone(env.BETTER_AUTH_URL);
@@ -57,7 +59,9 @@ function protectedMcp(request: Request, env: Env): Promise<Response> {
           {
             token,
             clientId: typeof claims.azp === "string" ? claims.azp : "unknown",
-            scopes: typeof claims.scope === "string" ? claims.scope.split(" ") : [],
+            // Step 16: only the granted scopes the user's CURRENT role may hold. src/server.ts
+            // checks the scope each tool and method needs; the tools still check the role.
+            scopes: effectiveScopes(parseScopeClaim(claims.scope), tenant.role),
             expiresAt: claims.exp,
             resource: new URL(resource),
           },
@@ -65,7 +69,8 @@ function protectedMcp(request: Request, env: Env): Promise<Response> {
         ),
       });
     },
-    { resource },
+    // Step 16: the 401 challenge suggests the Stockroom scopes; consent grants only those the role allows.
+    { resource, challengeScopes: CHALLENGE_SCOPES },
   )(request);
 }
 

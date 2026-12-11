@@ -3,6 +3,7 @@ import type { TenantDb } from "../db/tenant-db";
 import { tenantKey, type TenantEnvelope } from "../tenant";
 import { dedupeKey, newEventId, OrderCreatedData, ThresholdReachedData } from "./catalog";
 import type { EventSender } from "./messages";
+import { safeCode } from "../security/safe-log";
 
 // Step 15: the transactional outbox. A write that can cause events goes through four moves:
 //
@@ -156,13 +157,13 @@ export async function publishAfterCommit(
     try {
       await sender.send({ v: 1, envelope, eventIds: recorded });
     } catch (error) {
-      console.error("event publish deferred to the recovery alarm", { ...log, code: (error as Error).name });
+      console.error("event publish deferred to the recovery alarm", { ...log, code: safeCode(error) });
     }
   }
   try {
     await watcher.settleEventWatch(plan.watchId, recorded);
   } catch (error) {
-    console.error("event watch not narrowed; the alarm will settle it", { ...log, code: (error as Error).name });
+    console.error("event watch not narrowed; the alarm will settle it", { ...log, code: safeCode(error) });
   }
 }
 

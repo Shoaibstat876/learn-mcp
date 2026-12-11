@@ -4,6 +4,7 @@ import { RECENT_EVENTS_SQL } from "../db/events";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import { EVENT_NAMES, EventNameSchema } from "../events/catalog";
 import type { Tenant } from "../tenant";
+import { readLimitError } from "../state/rate-limit";
 
 // Step 15: the fallback for clients that don't support the MCP Events extension yet (as of
 // December 2026 the client matrix lists none for Claude, and webhooks only for ChatGPT). It returns
@@ -48,6 +49,9 @@ export function registerListRecentEvents(server: McpServer, tenant: Tenant): voi
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ name, before, limit }) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       let rows: { event_id: string; seq: string; name: string; data: Record<string, unknown>; timestamp: string; published: boolean }[];
       try {
         rows = await forTenant(tenant, "read", async (db) => (await db.query(RECENT_EVENTS_SQL, [tenant.orgId, name ?? null, before ?? null, limit + 1])).rows);

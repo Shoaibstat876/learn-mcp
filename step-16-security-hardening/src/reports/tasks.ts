@@ -10,10 +10,12 @@ import * as z from "zod";
 import type { MembershipLookup } from "../auth/config";
 import { CANCEL_TASK_SQL, LOCK_TASK_SQL, RECORD_ANSWER_SQL, TASK_FOR_OWNER_SQL } from "../db/reports";
 import { forTenant } from "../db/tenant-db";
+import { takeReadSlotOrThrow } from "../state/rate-limit";
 import { tenantKey, type Tenant } from "../tenant";
 import { summaryLines } from "./summary";
 import { readConfirmation, TaskIdSchema, TASKS_EXTENSION, taskView, type TaskRow, type TaskView } from "./task-view";
 import { CANCELLED_REASON, CONFIRM_EVENT, DECLINED_REASON, STARTER_REMOVED_REASON, type Confirmation } from "./workflow";
+import { safeCode } from "../security/safe-log";
 
 // Step 14: the server side of the MCP Tasks extension (io.modelcontextprotocol/tasks, 2026-07-28)
 // for sales reports. A task IS a report row plus the Workflow instance with the same ID.
@@ -81,7 +83,7 @@ function parseTaskId(taskId: string): string {
 /** Errors other than the uniform refusal say nothing about the database (as databaseUnavailable does). */
 function internal(error: unknown, tenant: Tenant, what: string): never {
   if (error instanceof ProtocolError) throw error;
-  console.error(`task ${what} failed`, { tenant: tenantKey(tenant, "tasks"), requestId: tenant.requestId, code: (error as { code?: string }).code ?? (error as Error).name });
+  console.error(`task ${what} failed`, { tenant: tenantKey(tenant, "tasks"), requestId: tenant.requestId, code: safeCode(error) });
   throw new ProtocolError(ProtocolErrorCode.InternalError, "The task could not be read just now. Try again in a moment.");
 }
 
@@ -108,7 +110,7 @@ async function terminateRun(workflow: TaskWorkflow, tenant: Tenant, taskId: stri
   try {
     instance = await workflow.get(taskId);
   } catch (error) {
-    console.log("task run not terminated", { tenant: tenantKey(tenant, "report", taskId), requestId: tenant.requestId, code: (error as Error).name });
+    console.log("task run not terminated", { tenant: tenantKey(tenant, "report", taskId), requestId: tenant.requestId, code: safeCode(error) });
     return false;
   }
   const before = await runStatus(instance);
@@ -120,7 +122,7 @@ async function terminateRun(workflow: TaskWorkflow, tenant: Tenant, taskId: stri
     // The run may have ended on its own between the status check and terminate().
     const after = await runStatus(instance);
     if (after !== null && FINISHED_RUN.has(after)) return true;
-    console.log("task run not terminated", { tenant: tenantKey(tenant, "report", taskId), requestId: tenant.requestId, code: (error as Error).name });
+    console.log("task run not terminated", { tenant: tenantKey(tenant, "report", taskId), requestId: tenant.requestId, code: safeCode(error) });
     return false;
   }
 }
@@ -229,6 +231,8 @@ export async function cancelTask(tenant: Tenant, rawTaskId: string, workflow: Ta
 export function registerTaskMethods(server: McpServer, tenant: Tenant, era: "legacy" | "modern", workflow: () => TaskWorkflow, deps: () => TaskDeps): void {
   server.server.setRequestHandler("tasks/get", { params: TaskParams }, async (params, ctx) => {
     requireTasks(era, ctx);
+    // Step 16: one read slot (READ_LIMIT). tasks/update and tasks/cancel are writes, not counted here.
+    await takeReadSlotOrThrow(tenant);
     return { ...(await getTask(tenant, params.taskId, workflow())) };
   });
   server.server.setRequestHandler("tasks/update", { params: TaskParams }, async (params, ctx) => {

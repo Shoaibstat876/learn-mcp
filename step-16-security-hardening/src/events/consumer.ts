@@ -5,6 +5,7 @@ import { tenantKey, type PlacementLookup, type TenantEnvelope } from "../tenant"
 import { EventNameSchema, type EventOccurrence } from "./catalog";
 import type { DeliverOutcome } from "./inbox";
 import { EventMessageSchema } from "./messages";
+import { safeCode } from "../security/safe-log";
 
 // Step 15: the events queue's consumer, in the same Worker as /mcp (src/index.ts routes by queue).
 // Delivery is AT LEAST ONCE, so every step is safe to repeat:
@@ -34,7 +35,7 @@ const acked = (note: string): Outcome => ({ ack: true, note });
 const retry = (note: string): Outcome => ({ ack: false, note });
 
 function code(error: unknown): string {
-  return (error as { code?: string }).code ?? (error as Error).name ?? "unknown";
+  return safeCode(error);
 }
 
 function logFields(envelope: TenantEnvelope) {

@@ -6,6 +6,9 @@
 export const GET_PLAYBOOK_SQL =
   "SELECT monthly_sales_target::text AS monthly_sales_target, product_terms, signoff_steps, revision, updated_at FROM public.company_playbooks WHERE org_id = $1";
 
+/** Step 16: locks the company's playbook row if it exists, inside the write transaction (see LOCK_DOCUMENT_SQL). */
+export const LOCK_PLAYBOOK_SQL = "SELECT 1 FROM public.company_playbooks WHERE org_id = $1 FOR UPDATE";
+
 /**
  * Sets the whole playbook ($2 target or null, $3 and $4 JSON arrays) and counts the revision up.
  * $5 is the admin who made the change. The WHERE keeps the update to the caller's own row.

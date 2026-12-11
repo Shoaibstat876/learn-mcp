@@ -3,6 +3,7 @@ import * as z from "zod";
 import { SCHEMA_SQL } from "../db/schema";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import type { Tenant } from "../tenant";
+import { readLimitError } from "../state/rate-limit";
 
 const Column = z.object({ name: z.string(), type: z.string(), required: z.boolean() });
 const Key = z.object({ kind: z.enum(["primary key", "foreign key", "unique"]), definition: z.string() });
@@ -25,6 +26,9 @@ export function registerDescribeSchema(server: McpServer, tenant: Tenant): void 
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async () => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       let tables: z.infer<typeof Table>[];
       try {
         tables = await forTenant(tenant, "read", async (db) => (await db.query<z.infer<typeof Table>>(SCHEMA_SQL)).rows);

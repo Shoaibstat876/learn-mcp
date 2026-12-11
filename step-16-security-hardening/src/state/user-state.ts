@@ -21,6 +21,8 @@ import type { EventMessage, EventSender } from "../events/messages";
 import { recheckEvents, type RecheckOutcome } from "../events/recovery";
 import { RECONCILE_AFTER_MS, RECONCILE_RETRY_MS, reconcileImport } from "../imports/reconcile";
 import { tenantKey, tenantObjectName, type Tenant, type TenantEnvelope } from "../tenant";
+import { safeCode } from "../security/safe-log";
+import { asService, neonServiceAuditSink, USER_STATE_ALARM } from "../audit/service";
 
 // Step 11: per-user state in a Durable Object. One UserState per signed-in user IN their company,
 // named org:<orgId>:user:<userId> by tenantObjectName(), so two users (or one user id in two
@@ -39,6 +41,13 @@ import { tenantKey, tenantObjectName, type Tenant, type TenantEnvelope } from ".
 /** At most this many write-tool calls per user per window (Stockroom's ask). */
 export const WRITE_LIMIT = 20;
 export const WRITE_WINDOW_MS = 60_000;
+/**
+ * Step 16: at most this many read operations per user per window: read tools, tasks/get,
+ * events/list, events/poll, skills and screens (SECURITY.md, section 9). Counted separately from
+ * writes, so heavy reading never blocks a change and changes never use up reads.
+ */
+export const READ_LIMIT = 120;
+export const READ_WINDOW_MS = 60_000;
 /** A draft nobody has touched for this long is cleared by the object's alarm. */
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 /** The same line cap as create_order, so a draft can always be submitted. */
@@ -90,6 +99,10 @@ function newDraftRef(): string {
 
 const DRAFT_KEY = "draft";
 const WRITES_KEY = "writes";
+const READS_KEY = "reads";
+// Step 16: the confirmations already used, nonce -> when its sealed state expires (ms). Kept until
+// then, so a confirmation works exactly once and the list never grows past what is still valid.
+const CONFIRMATIONS_KEY = "confirmations";
 // Step 12: the user's imports that are not reconciled yet (src/imports/reconcile.ts).
 const WATCHES_KEY = "import-watches";
 /** At most this many of one user's imports may be waiting for reconciliation at once. */
@@ -129,6 +142,35 @@ export class UserState extends DurableObject<Env> {
     const log = (await this.ctx.storage.get<number[]>(WRITES_KEY)) ?? [];
     const next = slideWindow(log, Date.now());
     await this.ctx.storage.put(WRITES_KEY, next.log);
+    await this.ensureAlarm();
+    return next.slot;
+  }
+
+  /**
+   * Step 16: marks a confirmation's nonce as used. True the first time, false for every replay.
+   * Exact, like the rate limits: the object handles one call at a time.
+   */
+  async consumeConfirmation(nonce: string, expiresAt: number): Promise<boolean> {
+    const now = Date.now();
+    const used = await this.confirmations(now);
+    if (Object.hasOwn(used, nonce)) return false;
+    used[nonce] = expiresAt;
+    await this.ctx.storage.put(CONFIRMATIONS_KEY, used);
+    await this.ensureAlarm();
+    return true;
+  }
+
+  /** The used confirmations that have not expired yet. */
+  private async confirmations(now: number): Promise<Record<string, number>> {
+    const all = (await this.ctx.storage.get<Record<string, number>>(CONFIRMATIONS_KEY)) ?? {};
+    return Object.fromEntries(Object.entries(all).filter(([, expiresAt]) => expiresAt > now));
+  }
+
+  /** Step 16: takes one read slot if the user is under READ_LIMIT. Called before every read operation. */
+  async takeReadSlot(): Promise<WriteSlot> {
+    const log = (await this.ctx.storage.get<number[]>(READS_KEY)) ?? [];
+    const next = slideWindow(log, Date.now(), READ_LIMIT, READ_WINDOW_MS);
+    await this.ctx.storage.put(READS_KEY, next.log);
     await this.ensureAlarm();
     return next.slot;
   }
@@ -323,12 +365,15 @@ export class UserState extends DurableObject<Env> {
       if (watch.dueAt > Date.now()) continue;
       const tenant = tenantKey(watch.envelope, "import", importId);
       try {
-        const result = await reconcileImport(watch.envelope, importId, neonPlacements);
+        // Step 16: run as the alarm's service identity, recorded in the company's audit log.
+        const result = await asService(USER_STATE_ALARM, "alarm/reconcile_import", watch.envelope, neonServiceAuditSink, () =>
+          reconcileImport(watch.envelope, importId, neonPlacements),
+        );
         outcomes.set(importId, "done");
         console.log("import reconciled", { tenant, result });
       } catch (error) {
         outcomes.set(importId, Date.now() + RECONCILE_RETRY_MS);
-        console.error("import reconciliation will retry", { tenant, code: (error as { code?: string }).code ?? (error as Error).name });
+        console.error("import reconciliation will retry", { tenant, code: safeCode(error) });
       }
     }
 
@@ -339,10 +384,13 @@ export class UserState extends DurableObject<Env> {
     for (const [watchId, watch] of Object.entries(await this.eventWatches())) {
       if (watch.dueAt > Date.now()) continue;
       try {
-        eventOutcomes.set(watchId, await recheckEvents(watch, neonPlacements, queueSender, Date.now()));
+        const outcome = await asService(USER_STATE_ALARM, "alarm/recheck_events", watch.envelope, neonServiceAuditSink, () =>
+          recheckEvents(watch, neonPlacements, queueSender, Date.now()),
+        );
+        eventOutcomes.set(watchId, outcome);
       } catch (error) {
         eventOutcomes.set(watchId, "error");
-        console.error("event check will retry", { tenant: tenantKey(watch.envelope, "events"), code: (error as { code?: string }).code ?? (error as Error).name });
+        console.error("event check will retry", { tenant: tenantKey(watch.envelope, "events"), code: safeCode(error) });
       }
     }
 
@@ -381,8 +429,14 @@ export class UserState extends DurableObject<Env> {
     const log = ((await this.ctx.storage.get<number[]>(WRITES_KEY)) ?? []).filter((t) => t > now - WRITE_WINDOW_MS);
     if (log.length === 0) await this.ctx.storage.delete(WRITES_KEY);
     else await this.ctx.storage.put(WRITES_KEY, log);
+    const reads = ((await this.ctx.storage.get<number[]>(READS_KEY)) ?? []).filter((t) => t > now - READ_WINDOW_MS);
+    if (reads.length === 0) await this.ctx.storage.delete(READS_KEY);
+    else await this.ctx.storage.put(READS_KEY, reads);
+    const used = await this.confirmations(now);
+    if (Object.keys(used).length === 0) await this.ctx.storage.delete(CONFIRMATIONS_KEY);
+    else await this.ctx.storage.put(CONFIRMATIONS_KEY, used);
 
-    if ((await this.viewDraft()) === null && log.length === 0 && Object.keys(watches).length === 0 && Object.keys(eventWatches).length === 0 && isIdle(events)) {
+    if ((await this.viewDraft()) === null && log.length === 0 && reads.length === 0 && Object.keys(used).length === 0 && Object.keys(watches).length === 0 && Object.keys(eventWatches).length === 0 && isIdle(events)) {
       await this.ctx.storage.deleteAll();
       return;
     }
@@ -401,6 +455,10 @@ export class UserState extends DurableObject<Env> {
     const times: number[] = [];
     if (draft !== null) times.push(draft.updatedAt + DRAFT_TTL_MS);
     if (log.length > 0) times.push(Math.max(...log) + WRITE_WINDOW_MS);
+    const reads = (await this.ctx.storage.get<number[]>(READS_KEY)) ?? [];
+    if (reads.length > 0) times.push(Math.max(...reads) + READ_WINDOW_MS);
+    const used = Object.values((await this.ctx.storage.get<Record<string, number>>(CONFIRMATIONS_KEY)) ?? {});
+    if (used.length > 0) times.push(Math.min(...used));
     for (const watch of Object.values(await this.watches())) times.push(watch.dueAt);
     // Step 15: the next event check, and the next inbox or subscription expiry.
     for (const watch of Object.values(await this.eventWatches())) times.push(watch.dueAt);

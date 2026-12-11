@@ -56,7 +56,7 @@ async function rpc(method: string, params: Record<string, unknown>, opts: { task
     body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params: { ...params, _meta: meta } }),
   });
   const response = await handler.fetch(request, {
-    authInfo: withTenant({ token: "offline-stand-in", clientId: "offline", scopes: [] }, tenant),
+    authInfo: withTenant({ token: "offline-stand-in", clientId: "offline", scopes: ["stockroom:read", "stockroom:write"] }, tenant),
   } as Parameters<typeof handler.fetch>[1]);
   const text = await response.text();
   const data = (response.headers.get("content-type") ?? "").includes("text/event-stream")

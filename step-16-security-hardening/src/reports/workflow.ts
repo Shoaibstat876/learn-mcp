@@ -16,6 +16,7 @@ import {
 import { forEnvelope, neonPlacements, type TenantDb } from "../db/tenant-db";
 import { SAFE_ID, TenantEnvelopeSchema, tenantKey, type PlacementLookup } from "../tenant";
 import { buildSummary, PageLineSchema, periodOf, type PageLine, type ReportSummary } from "./summary";
+import { safeCode } from "../security/safe-log";
 
 // Step 13: the generate_sales_report Workflow, defined and bound in the same Worker that serves
 // /mcp (cloudflare.config.ts "exports", exported from src/index.ts). One instance per report; its id is
@@ -322,7 +323,7 @@ export async function runReport(params: ReportParams, step: WorkflowStep, deps: 
     return await step.do("publish", DB_STEP, () => publishReport(params, approval, deps));
   } catch (error) {
     // A step ran out of retries. Record it on the report (best effort), then let the instance fail.
-    console.error("report run failed", { ...logFields(params), code: (error as Error).name });
+    console.error("report run failed", { ...logFields(params), code: safeCode(error) });
     await step.do("record failure", DB_STEP, () => endRun(params, "failed", FAILED_REASON, deps)).catch(() => {});
     throw error;
   }

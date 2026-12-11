@@ -5,6 +5,7 @@ import { FORM_CUSTOMERS_SQL, FORM_PRODUCTS_SQL } from "../db/orders";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import type { Tenant } from "../tenant";
 import { WIDGET_URIS } from "../widgets/resources";
+import { readLimitError } from "../state/rate-limit";
 
 // open_order_form (step 09): shows the OrderForm screen, filled with the caller's own company's
 // customers and catalog. It writes nothing: the form records the order by calling create_order,
@@ -38,6 +39,9 @@ export function registerOpenOrderForm(server: McpServer, tenant: Tenant): void {
       _meta: { ui: { resourceUri: WIDGET_URIS.orderForm } },
     },
     async () => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       let form: Form;
       try {
         form = await forTenant(tenant, "read", async (db) => {

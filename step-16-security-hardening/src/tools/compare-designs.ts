@@ -3,6 +3,7 @@ import * as z from "zod";
 import { ANOMALIES_SQL, COMPARISON_NAMES, COMPARISONS, type ComparisonName } from "../db/comparisons";
 import { databaseUnavailable, forTenant, type TenantDb } from "../db/tenant-db";
 import type { Tenant } from "../tenant";
+import { readLimitError } from "../state/rate-limit";
 
 const Row = z.object({ key: z.string(), revenue: z.string() });
 const Anomalies = z.object({
@@ -69,6 +70,9 @@ export function registerCompareDesigns(server: McpServer, tenant: Tenant): void 
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ question }) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       let result: Awaited<ReturnType<typeof compare>>;
       try {
         result = await forTenant(tenant, "read", (db) => compare(db, tenant.orgId, question));

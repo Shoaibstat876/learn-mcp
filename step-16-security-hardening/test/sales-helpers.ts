@@ -60,11 +60,11 @@ export async function withRawConnector<T>(work: (client: pg.Client) => Promise<T
   }
 }
 
-/** The business tables: everything with an org_id column (two added by step 07's 0007, two by step 08's 0008, two by step 12's 0010, one by step 13's 0011, one by step 15's 0013). */
+/** The business tables: everything with an org_id column (two added by step 07's 0007, two by step 08's 0008, two by step 12's 0010, one by step 13's 0011, one by step 15's 0013, one by step 16's 0014). */
 export const BUSINESS_TABLES = [
   "public.categories", "public.customers", "public.products", "public.orders", "public.order_items",
   "public.tenants", "public.company_settings", "public.policy_documents", "public.policy_passages",
-  "public.company_playbooks", "public.imports", "public.import_rows", "public.reports", "public.event_outbox",
+  "public.company_playbooks", "public.imports", "public.import_rows", "public.reports", "public.event_outbox", "public.audit_log",
   "staging.flat_sales", "staging.sales_lines_1nf", "staging.orders_2nf", "staging.products_2nf", "staging.order_lines_2nf",
 ] as const;
 

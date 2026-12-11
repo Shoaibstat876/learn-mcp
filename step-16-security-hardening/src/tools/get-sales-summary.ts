@@ -6,6 +6,7 @@ import { ALL_TIME } from "../db/questions";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import type { Tenant } from "../tenant";
 import { WIDGET_URIS } from "../widgets/resources";
+import { readLimitError } from "../state/rate-limit";
 
 const MAX_GROUPS = 24;
 
@@ -48,6 +49,9 @@ export function registerGetSalesSummary(server: McpServer, tenant: Tenant): void
       _meta: { ui: { resourceUri: WIDGET_URIS.salesChart } },
     },
     async ({ group_by, from, to, limit }) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const period = { from: from ?? ALL_TIME.from, to: to ?? ALL_TIME.to };
       const wanted = limit ?? 12;
       let groups: z.infer<typeof Group>[];

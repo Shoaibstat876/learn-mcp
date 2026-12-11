@@ -7,9 +7,10 @@ import { CSV_HEADER, MAX_CSV_CHARS, MAX_IMPORT_ROWS, parseImportCsv } from "../i
 import { ImportIdSchema } from "../imports/messages";
 import { startImport, TooManyOpenImports, type ImportSender, type ImportWatcher } from "../imports/producer";
 import { RECONCILE_AFTER_MS } from "../imports/reconcile";
-import { writeLimitError } from "../state/rate-limit";
+import { readLimitError, writeLimitError } from "../state/rate-limit";
 import { MAX_WATCHED_IMPORTS, userStateFor } from "../state/user-state";
 import type { Tenant } from "../tenant";
+import { confirmOrAsk } from "../security/confirmations";
 
 // Step 12: bulk_import_orders (the producer) and get_import_status. The import itself runs in the
 // background, in the Worker's queue consumer (src/imports/consumer.ts).
@@ -88,7 +89,12 @@ function userWatcher(tenant: Tenant): ImportWatcher {
   return { watchImport: (importId, envelope) => userStateFor(tenant).watchImport(importId, envelope) };
 }
 
-export function registerImportTools(server: McpServer, tenant: Tenant, sender: () => ImportSender = queueSender): void {
+export function registerImportTools(
+  server: McpServer,
+  tenant: Tenant,
+  era: "legacy" | "modern" = "modern",
+  sender: () => ImportSender = queueSender,
+): void {
   server.registerTool(
     "bulk_import_orders",
     {
@@ -98,14 +104,15 @@ export function registerImportTools(server: McpServer, tenant: Tenant, sender: (
         `The first line must be exactly: ${HEADER}. Rows are checked now; rows with problems are reported as failed with a ` +
         "reason, and the rest are recorded in the background, so this answers at once with an import ID. Then call " +
         "get_import_status with that ID until it says finished. Customers and products must already exist; this tool " +
-        "never creates them, and never changes or deletes existing orders. Confirm with the user before starting an import.",
+        "never creates them, and never changes or deletes existing orders. The user confirms each import once in a confirmation form (a client that can't show one is refused), before anything is " +
+        "recorded or queued.",
       inputSchema: BulkImportInput,
       outputSchema: BulkImportOutput,
-      // Adds records, never changes or removes one. Not idempotent: every call starts a new import
-      // (rows with their own order_ref are still recorded only once).
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      // Step 16: destructiveHint true. It never changes an existing order, but a bulk write of many
+      // records can't be undone from the chat, so clients should ask (and this tool always does).
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
-    async (args) => {
+    async (args, ctx) => {
       const limited = await writeLimitError(tenant);
       if (limited !== null) return limited;
       // Checked here on the current request's role, and again by the consumer before every batch.
@@ -113,6 +120,21 @@ export function registerImportTools(server: McpServer, tenant: Tenant, sender: (
       const today = new Date().toISOString().slice(0, 10);
       const parsed = parseImportCsv(args.csv, today);
       if (!parsed.ok) return { content: [{ type: "text", text: `Nothing was imported. ${parsed.error}` }], isError: true };
+      // Step 16: one confirmation per import, before anything is recorded or queued. It is bound to a
+      // hash of the exact CSV text (with the company, admin and tool), so a changed file is asked again.
+      const confirmed = await confirmOrAsk({
+        tenant,
+        tool: "bulk_import_orders",
+        args,
+        ctx,
+        era,
+        summary:
+          `Import ${parsed.rows.length} order(s) from ${parsed.total} CSV row(s) into your company` +
+          (parsed.problems.length > 0 ? ` (${parsed.problems.length} row(s) fail the checks and will be skipped)` : "") +
+          ". Recorded orders can't be removed from the chat.",
+        confirmWord: "IMPORT",
+      });
+      if (!confirmed.approved) return confirmed.result;
 
       let started;
       try {
@@ -161,6 +183,9 @@ export function registerImportTools(server: McpServer, tenant: Tenant, sender: (
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       let status: ImportStatus | null;
       try {
         status = await forTenant(tenant, "read", async (db) => {

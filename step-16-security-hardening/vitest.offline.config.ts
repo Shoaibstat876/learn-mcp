@@ -1,5 +1,5 @@
 import { builtinModules } from "node:module";
-import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
 // Step 11: the Durable Object tests that need no database and no network (npm run test:state).
@@ -16,6 +16,10 @@ const NEVER_CONNECTED = "postgresql://offline:offline@127.0.0.1:9/offline?sslmod
 process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE = NEVER_CONNECTED;
 process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE = NEVER_CONNECTED;
 
+// Step 16: the local D1 sign-in database's migrations, for the token-audience test, which applies
+// them itself (test/offline/token-audience.test.ts). Local only: nothing remote is touched.
+const migrations = await readD1Migrations("./migrations");
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
@@ -27,7 +31,10 @@ export default defineConfig({
           BETTER_AUTH_URL: "http://localhost",
           // A fixed value for local tests only. It protects nothing real.
           BETTER_AUTH_SECRET: "test-only-value-not-used-anywhere-else-0123456789",
+          // Step 16: seals confirmations in tests only. It protects nothing real.
+          REQUEST_STATE_HMAC_KEY: "test-only-confirmation-key-not-used-anywhere-else-0123456789",
           AUTH_RATE_LIMIT: "off",
+          TEST_MIGRATIONS: migrations,
           EMBEDDER: "test",
         },
       },

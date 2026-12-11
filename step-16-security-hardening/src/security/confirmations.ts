@@ -1,0 +1,263 @@
+import { env } from "cloudflare:workers";
+import {
+  createRequestStateCodec,
+  inputRequired,
+  inputResponse,
+  type CallToolResult,
+  type InputRequiredResult,
+  type RequestStateCodec,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
+import * as z from "zod";
+import { userStateFor } from "../state/user-state";
+import type { Tenant } from "../tenant";
+
+// Step 16: sealed confirmations for the destructive and irreversible tools (SECURITY.md, section 6):
+// remove_member, clear_draft, approve_report, bulk_import_orders (once, before anything is queued),
+// add_policy_document when it replaces a document, update_company_playbook when it overwrites one.
+//
+// The first call changes nothing. It answers with a confirmation sealed by HMAC-SHA256
+// (createRequestStateCodec, key REQUEST_STATE_HMAC_KEY, five-minute expiry) that is bound to the
+// company, the user, the tool and a hash of the validated arguments, and carries a one-time nonce.
+//
+//   Client with form elicitation (2026-07-28): an input_required result. The client asks the user
+//     with a form and retries the same call with the answer and the sealed requestState. The SDK
+//     verifies the seal and expiry BEFORE the tool runs (ServerOptions.requestState.verify in
+//     src/server.ts) and refuses a tampered or expired one with -32602.
+//   Any other client: REFUSED, with no challenge (SECURITY.md, section 6.1). The README's two-call
+//     fallback would send a sealed challenge back through the MODEL, which is no evidence that the
+//     user approved: a steered model could send it straight back. So a client that can't show the
+//     form is told to use one that can, and nothing changes. This leaves the README's two-call
+//     fallback deliberately unbuilt.
+//
+// On the way back the tool goes ahead only if the client still declares form elicitation, it sent
+// an elicitation answer "accept, yes", the seal is valid and unexpired, the company, user, tool and
+// arguments all match THIS call, and the nonce was never used before (counted in the user's own
+// UserState object). A sealed challenge alone never authorizes anything.
+//
+// The seal is signed, not encrypted: the client can read the payload. It holds ids and a hash,
+// never a secret or the arguments themselves.
+
+export const CONFIRMATION_TTL_SECONDS = 300;
+
+/** What a confirmation is bound to. */
+export interface ConfirmationPayload {
+  v: 1;
+  org: string;
+  user: string;
+  tool: string;
+  /** SHA-256 (hex) of the canonical validated arguments, without `confirmation`. */
+  args: string;
+  /** One-time id; the user's UserState refuses it the second time. */
+  nonce: string;
+  /** When it expires (ms), so the nonce is kept exactly as long as the seal is valid. */
+  exp: number;
+}
+
+/** The form the client shows: one yes/no question. */
+// The form the client shows: one text field where the person types the word the tool names (the
+// target's ID where it has a short one, as GitHub asks for a repository's name before deleting it).
+// README step 4: "asks the user to type the order number, or the word the tool names, to confirm".
+const FORM_KEY = "confirm";
+const MAX_TYPED = 300;
+
+function confirmForm(word: string) {
+  return z.object({ confirm_text: z.string().max(MAX_TYPED).describe(`Type ${word} to confirm`) });
+}
+
+/** Typed text matches when it is the word, ignoring case and spaces around it. */
+export function typedMatches(typed: string, word: string): boolean {
+  return typed.trim().toLowerCase() === word.trim().toLowerCase();
+}
+
+// ---- The codec ----------------------------------------------------------------------------------
+
+const codecs = new Map<string, RequestStateCodec<ConfirmationPayload>>();
+
+/** The codec for a key, or null when the key is missing or shorter than 32 bytes (fail closed). */
+export function codecFor(key: string | undefined): RequestStateCodec<ConfirmationPayload> | null {
+  if (typeof key !== "string" || new TextEncoder().encode(key).length < 32) return null;
+  let codec = codecs.get(key);
+  if (codec === undefined) {
+    codec = createRequestStateCodec<ConfirmationPayload>({ key, ttlSeconds: CONFIRMATION_TTL_SECONDS });
+    codecs.set(key, codec);
+  }
+  return codec;
+}
+
+/** The codec for this Worker's REQUEST_STATE_HMAC_KEY secret. */
+export function confirmationCodec(): RequestStateCodec<ConfirmationPayload> | null {
+  return codecFor(env.REQUEST_STATE_HMAC_KEY);
+}
+
+/** For ServerOptions.requestState.verify: the SDK refuses the round (-32602) if this throws. */
+export async function verifyRequestState(state: string, ctx: ServerContext): Promise<ConfirmationPayload> {
+  const codec = confirmationCodec();
+  if (codec === null) throw new Error("not_configured");
+  return codec.verify(state, ctx);
+}
+
+// ---- Binding to the arguments -------------------------------------------------------------------
+
+/** JSON with object keys sorted at every level, so the same arguments always give the same text. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** SHA-256 of the canonical validated arguments, leaving out the `confirmation` field itself. */
+export async function argumentsHash(args: Record<string, unknown>): Promise<string> {
+  const { confirmation: _ignored, ...rest } = args;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(rest)));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ---- What the user is shown ----------------------------------------------------------------------
+
+/**
+ * A value typed by someone (a title, a customer name), as it appears in a confirmation: one line,
+ * quoted, at most `max` characters. Line breaks and control characters can't add lines to the
+ * question, so text inside a value can't pose as part of what the server is asking.
+ */
+export function shown(value: string, max = 60): string {
+  const oneLine = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  const cut = oneLine.length > max ? `${oneLine.slice(0, max - 1)}…` : oneLine;
+  return `"${cut.replace(/"/g, "'")}"`;
+}
+
+// ---- Which way to ask ---------------------------------------------------------------------------
+
+const CLIENT_CAPABILITIES_META_KEY = "io.modelcontextprotocol/clientCapabilities";
+
+/** True when this is a 2026-07-28 request whose client declares form elicitation. */
+export function canElicitForm(era: "legacy" | "modern", ctx: ServerContext): boolean {
+  if (era !== "modern") return false;
+  const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
+  const capabilities = envelope?.[CLIENT_CAPABILITIES_META_KEY] as { elicitation?: unknown } | undefined;
+  const elicitation = capabilities?.elicitation;
+  if (typeof elicitation !== "object" || elicitation === null) return false;
+  // An empty object means form mode (the spec's default); otherwise form must be listed.
+  const modes = Object.keys(elicitation);
+  return modes.length === 0 || modes.includes("form");
+}
+
+// ---- The decision -------------------------------------------------------------------------------
+
+export type ConfirmationOutcome = { approved: true } | { approved: false; result: CallToolResult | InputRequiredResult };
+
+/** Results that change nothing. "Not confirmed:" is a fixed prefix the audit log reads. */
+function notConfirmed(why: string): { approved: false; result: CallToolResult } {
+  return { approved: false, result: { content: [{ type: "text", text: `Not confirmed: ${why} Nothing was changed.` }], isError: true } };
+}
+
+export interface ConfirmRequest {
+  tenant: Tenant;
+  tool: string;
+  /** The validated arguments, as the tool received them. */
+  args: Record<string, unknown>;
+  ctx: ServerContext;
+  era: "legacy" | "modern";
+  /** What will happen, in one or two plain sentences, shown to the user. */
+  summary: string;
+  /**
+   * What the person must type to confirm: the target's short ID (a document ID, a member's email)
+   * or a word that names the action (DISCARD, PUBLISH, IMPORT, OVERWRITE, REMOVE). Never a secret.
+   */
+  confirmWord: string;
+  /**
+   * The current state of what the action targets, when the arguments don't name it (for example
+   * the draft's ref and last change). Hashed with the arguments, so if it changes after the user
+   * agreed, the confirmation no longer matches and the user is asked again.
+   */
+  bound?: Record<string, unknown>;
+}
+
+/**
+ * Asks for a confirmation, or checks the one this call carries. Returns { approved: true } only
+ * when the call may go ahead; otherwise the result the tool must return as it is, having changed
+ * nothing.
+ */
+export async function confirmOrAsk(request: ConfirmRequest): Promise<ConfirmationOutcome> {
+  const { tenant, tool, args, ctx, era, summary } = request;
+  const codec = confirmationCodec();
+  if (codec === null) {
+    console.error("confirmation refused: REQUEST_STATE_HMAC_KEY is missing or too short", { requestId: tenant.requestId, tool });
+    return notConfirmed("this server can't seal confirmations right now (it is missing its confirmation key), so the action is refused.");
+  }
+  const argsHash = await argumentsHash(request.bound === undefined ? args : { ...args, $bound: request.bound });
+
+  // Only a client that can show the form can approve. Anything else is refused, with no challenge.
+  if (!canElicitForm(era, ctx)) return noApprovalFlow(tool, summary);
+
+  // A retried call: the SDK has verified the seal and expiry already. The approval itself is the
+  // client's elicitation answer; the sealed state only ties that answer to this exact question.
+  const state = ctx.mcpReq.requestState<ConfirmationPayload | string>();
+  if (state !== undefined) {
+    if (typeof state === "string") return notConfirmed("the confirmation could not be checked."); // no verify hook: never trust it
+    const answer = inputResponse(ctx.mcpReq.inputResponses, FORM_KEY);
+    if (answer.kind !== "elicit") return ask(codec, request, argsHash); // a challenge with no answer: ask again
+    if (answer.action !== "accept") return notConfirmed("you cancelled.");
+    const parsed = confirmForm(request.confirmWord).safeParse(answer.content ?? {});
+    if (!parsed.success || !typedMatches(parsed.data.confirm_text, request.confirmWord)) {
+      return notConfirmed(`the text typed did not match ${shown(request.confirmWord, 254)}.`);
+    }
+    return check(state, tenant, tool, argsHash);
+  }
+
+  // A first call: ask with the form.
+  return ask(codec, request, argsHash);
+}
+
+/** The bound fields must all match this call, and the nonce must be new. */
+async function check(payload: ConfirmationPayload, tenant: Tenant, tool: string, argsHash: string): Promise<ConfirmationOutcome> {
+  if (payload.v !== 1 || payload.org !== tenant.orgId || payload.user !== tenant.userId) {
+    return notConfirmed("that confirmation was given to someone else.");
+  }
+  if (payload.tool !== tool) return notConfirmed(`that confirmation was for ${payload.tool}, not ${tool}.`);
+  if (payload.args !== argsHash) return notConfirmed("the details changed after the user confirmed. Ask the user again for these details.");
+  if (!(await userStateFor(tenant).consumeConfirmation(payload.nonce, payload.exp))) {
+    return notConfirmed("that confirmation was already used. Each one works once.");
+  }
+  return { approved: true };
+}
+
+/**
+ * For a client that can't show the form: refused, with no challenge to send back, and told how to
+ * approve instead. "Not confirmed:" is the audit log's refused:confirmation.
+ */
+function noApprovalFlow(tool: string, summary: string): { approved: false; result: CallToolResult } {
+  const text =
+    `Not confirmed: ${tool} changes data that can't easily be restored (${summary}), so it needs the user's approval in a ` +
+    "confirmation form, and this client did not say it can show one. Nothing was changed. Tell the user: to do this, use a " +
+    "chat app that supports MCP confirmation forms (form elicitation, protocol 2026-07-28) and ask again there; or ask a " +
+    "company admin to do it there. Do not retry this call here: it will be refused the same way.";
+  return { approved: false, result: { content: [{ type: "text", text }], isError: true } };
+}
+
+/** Seals a new confirmation and returns the form question. */
+async function ask(codec: RequestStateCodec<ConfirmationPayload>, request: ConfirmRequest, argsHash: string): Promise<ConfirmationOutcome> {
+  const { tenant, tool, ctx, summary, confirmWord } = request;
+  const payload: ConfirmationPayload = {
+    v: 1,
+    org: tenant.orgId,
+    user: tenant.userId,
+    tool,
+    args: argsHash,
+    nonce: crypto.randomUUID(),
+    exp: Date.now() + CONFIRMATION_TTL_SECONDS * 1000,
+  };
+  const sealed = await codec.mint(payload, ctx);
+  return {
+    approved: false,
+    result: inputRequired({
+      inputRequests: { [FORM_KEY]: inputRequired.elicit({ message: `${summary} To go ahead, type ${shown(confirmWord, 254)} below.`, requestedSchema: confirmForm(confirmWord) }) },
+      requestState: sealed,
+    }),
+  };
+}

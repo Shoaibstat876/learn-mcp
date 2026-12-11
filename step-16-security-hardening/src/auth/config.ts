@@ -6,8 +6,9 @@
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
+import { ALL_SCOPES, grantableScopes, ineligibleScopes, NO_SCOPE_DEFAULT, parseScopeClaim } from "./scopes";
 
 /** The company roles this step uses. The creator of a personal company is its admin. */
 export const COMPANY_ROLES = ["member", "admin"] as const;
@@ -103,6 +104,30 @@ export function createAuth(settings: AuthSettings) {
     return (await memberships.roleIn(userId, activeOrganizationId)) === null ? null : activeOrganizationId;
   }
 
+  /**
+   * Step 16: the scope list consent should grant, or null to leave the request unchanged. The
+   * requested scopes come from the form (scope) or the signed authorization query (oauth_query).
+   * Reading oauth_query before Better Auth checks its signature is safe: the consent endpoint then
+   * refuses any scope that was not in the signed request ("Scope not originally requested").
+   */
+  async function narrowConsent(ctx: { body?: Record<string, unknown> } & Parameters<typeof getSessionFromCtx>[0]): Promise<string | null> {
+    const fromForm = typeof ctx.body?.scope === "string" ? ctx.body.scope : undefined;
+    const fromQuery = typeof ctx.body?.oauth_query === "string" ? new URLSearchParams(ctx.body.oauth_query).get("scope") : null;
+    const requested = parseScopeClaim(fromForm ?? fromQuery ?? "");
+    if (requested.length === 0) return null;
+    const session = await getSessionFromCtx(ctx);
+    if (!session) return null; // Better Auth refuses consent without a session itself.
+    const orgId = await chosenCompany(session.user.id, (session.session as { activeOrganizationId?: unknown }).activeOrganizationId);
+    if (orgId === null) return null; // consentReferenceId below refuses with "choose a company".
+    const role = await memberships.roleIn(session.user.id, orgId);
+    if (role === null || ineligibleScopes(requested, role).length === 0) return null;
+    const granted = grantableScopes(requested, role);
+    if (granted.length === 0) {
+      throw new APIError("FORBIDDEN", { error: "invalid_scope", error_description: "Your role in this company can't grant the permissions this app asked for." });
+    }
+    return granted.join(" ");
+  }
+
   return betterAuth({
     appName: "Stockroom sales (learn-mcp step 12)",
     baseURL: settings.baseURL,
@@ -136,6 +161,20 @@ export function createAuth(settings: AuthSettings) {
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === "/oauth2/register") checkDynamicRegistration(ctx.body);
+        // Step 16: a client that names no scope gets read only, never write or admin. Without this,
+        // Better Auth would fall back to every scope the client registered for.
+        if (ctx.path === "/oauth2/authorize") {
+          const scope = ctx.query?.scope;
+          if (typeof scope !== "string" || scope.trim() === "") {
+            return { context: { query: { ...ctx.query, scope: NO_SCOPE_DEFAULT.join(" ") } } };
+          }
+        }
+        // Step 16: consent grants only the requested scopes the user's role in the chosen company
+        // may hold. A member who is asked for stockroom:admin is granted the rest without it.
+        if (ctx.path === "/oauth2/consent" && ctx.body?.accept === true) {
+          const narrowed = await narrowConsent(ctx);
+          if (narrowed !== null) return { context: { body: { ...ctx.body, scope: narrowed } } };
+        }
         if (ctx.path === "/sign-up/email") {
           const name = typeof ctx.body?.name === "string" ? ctx.body.name.trim() : "";
           if (name.length === 0 || name.length > NAME_MAX) {
@@ -189,6 +228,9 @@ export function createAuth(settings: AuthSettings) {
         // Sign-in for people only: no machine-to-machine client_credentials grant.
         grantTypes: ["authorization_code", "refresh_token"],
         accessTokenExpiresIn: 3600,
+        // Step 16: Better Auth's sign-in scopes plus stockroom:read, stockroom:write and
+        // stockroom:admin (see ./scopes.ts). Also published as scopes_supported in the metadata.
+        scopes: ALL_SCOPES,
 
         // Dynamic Client Registration stays on only as the fallback the spec still allows,
         // for apps that don't use CIMD. checkDynamicRegistration() narrows what may register.
@@ -218,11 +260,23 @@ export function createAuth(settings: AuthSettings) {
 
         // The chosen company goes into the access token. It is re-checked here on every token and
         // refresh, and the MCP endpoint re-checks the membership and reads the role on every request.
-        customAccessTokenClaims: async ({ user, referenceId }) => {
-          if (!user || !referenceId || (await memberships.roleIn(user.id, referenceId)) === null) {
+        // Step 16: and the token's scopes are re-checked against the CURRENT role, at the code
+        // exchange and on every refresh. Consent already removed scopes the role can't hold; this
+        // refuses any that got past it, and refuses a refresh for an admin who has since been
+        // demoted (the app reconnects and is granted read and write). Better Auth itself never
+        // lets a refresh add a scope the original grant did not have.
+        customAccessTokenClaims: async ({ user, referenceId, scopes }) => {
+          const role = user && referenceId ? await memberships.roleIn(user.id, referenceId) : null;
+          if (!user || !referenceId || role === null) {
             throw new APIError("BAD_REQUEST", {
               error: "invalid_grant",
               error_description: "You are no longer a member of the company this connection was made for.",
+            });
+          }
+          if (ineligibleScopes(scopes, role).length > 0) {
+            throw new APIError("BAD_REQUEST", {
+              error: "invalid_scope",
+              error_description: "Your role in this company no longer allows the permissions this connection holds. Connect again.",
             });
           }
           return { org_id: referenceId };

@@ -1,12 +1,13 @@
 import { writeLimitError } from "../state/rate-limit";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { DELETE_PASSAGES_SQL, INSERT_PASSAGES_SQL, UPSERT_DOCUMENT_SQL } from "../db/policies";
+import { DELETE_PASSAGES_SQL, DOCUMENT_EXISTS_SQL, INSERT_PASSAGES_SQL, LOCK_DOCUMENT_SQL, UPSERT_DOCUMENT_SQL } from "../db/policies";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import { embeddingUnavailable, workerEmbedder } from "../search/embedder.ts";
 import { DOCUMENT_ID, DocumentError, MAX_DOCUMENT_CHARS, MAX_PASSAGES, splitDocument } from "../search/passages.ts";
 import { toPgVector } from "../search/vectors.ts";
 import type { Tenant } from "../tenant";
+import { confirmOrAsk, shown } from "../security/confirmations";
 
 // add_policy_document (step 08, admins only): splits a document into one passage per rule,
 // embeds every passage through the Worker's AI binding, then replaces the previous version of
@@ -41,7 +42,10 @@ function problem(text: string) {
   return { content: [{ type: "text" as const, text }], isError: true };
 }
 
-export function registerAddPolicyDocument(server: McpServer, tenant: Tenant): void {
+/** Step 16: the document appeared after the user was asked (or wasn't): nothing is written. */
+class ReplaceNotConfirmed extends Error {}
+
+export function registerAddPolicyDocument(server: McpServer, tenant: Tenant, era: "legacy" | "modern" = "modern"): void {
   server.registerTool(
     "add_policy_document",
     {
@@ -49,13 +53,15 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant): vo
       description:
         "Add a sales policy document to your company, or replace an existing one with the same document_id. The text is " +
         "split into one passage per line (one rule per line), each embedded for search_sales_policy and cited by its " +
-        "line number. Replacing removes the old version's rules. Only company admins may use it; it affects only your company.",
+        "line number. Replacing removes the old version's rules, so the user confirms a replacement first in a confirmation form (a client that can't show one is refused) (adding a new " +
+        "document needs no confirmation). Only company admins may use it; it affects only your company.",
       inputSchema: Input,
       outputSchema: Output,
       // Destructive: replacing a document deletes the previous version's passages.
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ document_id, title, text }) => {
+    async (args, ctx) => {
+      const { document_id, title, text } = args;
       const limited = await writeLimitError(tenant);
       if (limited !== null) return limited;
       if (tenant.role !== "admin") {
@@ -68,6 +74,26 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant): vo
         if (error instanceof DocumentError) return problem(`The document was not saved: ${error.message}`);
         throw error;
       }
+      // Step 16: replacing deletes the old rules, so it needs a sealed confirmation; a new document doesn't.
+      let replaces: boolean;
+      try {
+        replaces = await forTenant(tenant, "read", async (db) => (await db.query(DOCUMENT_EXISTS_SQL, [tenant.orgId, document_id])).rows.length > 0);
+      } catch (error) {
+        return databaseUnavailable(error);
+      }
+      if (replaces) {
+        const confirmed = await confirmOrAsk({
+          tenant,
+          tool: "add_policy_document",
+          args,
+          ctx,
+          era,
+          summary: `Replace your company's existing policy document ${shown(document_id)} with a new version titled ${shown(title)} (${passages.length} rule(s)). The old version's rules are deleted.`,
+          bound: { replaces: true },
+          confirmWord: document_id,
+        });
+        if (!confirmed.approved) return confirmed.result;
+      }
       const embedder = workerEmbedder();
       let vectors: number[][];
       try {
@@ -79,6 +105,9 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant): vo
       let version: number;
       try {
         version = await forTenant(tenant, "write", async (db) => {
+          // Locked, so a document created after the check above can't be replaced unconfirmed.
+          const existsNow = (await db.query(LOCK_DOCUMENT_SQL, [tenant.orgId, document_id])).rows.length > 0;
+          if (existsNow && !replaces) throw new ReplaceNotConfirmed();
           await db.query(DELETE_PASSAGES_SQL, [tenant.orgId, document_id]);
           const saved = (await db.query<{ version: number }>(UPSERT_DOCUMENT_SQL, [tenant.orgId, document_id, title, passages.length, tenant.userId])).rows[0];
           if (saved === undefined) throw new Error("document upsert returned no row");
@@ -93,6 +122,9 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant): vo
           return saved.version;
         });
       } catch (error) {
+        if (error instanceof ReplaceNotConfirmed) {
+          return problem(`Not confirmed: "${document_id}" was created by someone else just now, so this would replace it. Nothing was changed. Call add_policy_document again to be asked to confirm.`);
+        }
         return databaseUnavailable(error);
       }
       const replaced = version > 1;

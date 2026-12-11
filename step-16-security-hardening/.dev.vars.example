@@ -5,6 +5,10 @@
 # A long random value, different from production. Generate one, for example: npx auth secret
 BETTER_AUTH_SECRET=replace-with-a-long-random-local-value
 
+# Step 16: seals confirmations for the destructive tools. At least 32 random bytes, different from
+# BETTER_AUTH_SECRET and from production. Generate one, for example: npx auth secret
+REQUEST_STATE_HMAC_KEY=replace-with-another-long-random-local-value
+
 # Local dev runs on this origin; it overrides the production URL in cloudflare.config.ts.
 BETTER_AUTH_URL=http://localhost:8787
 

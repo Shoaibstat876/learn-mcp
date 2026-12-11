@@ -2,6 +2,7 @@ import { CLOSE_STALE_CONFIRMATIONS_SQL, CLOSE_STALE_STARTS_SQL, INSERT_REPORT_SQ
 import { forTenant } from "../db/tenant-db";
 import { tenantKey, toEnvelope, type Tenant } from "../tenant";
 import { CONFIRM_ABOVE_MONTHS, CONFIRM_EXPIRED_REASON, type ReportParams } from "./workflow";
+import { safeCode } from "../security/safe-log";
 
 // Step 13: starting a report. The report row is written FIRST, in its own committed transaction,
 // and only then is the Workflow instance created with the same id, so every instance has a row
@@ -83,10 +84,10 @@ export async function startReport(tenant: Tenant, year: number, workflow: Report
   try {
     await workflow.create({ id: runId, params });
   } catch (error) {
-    console.error("report workflow could not be created", { tenant: tenantKey(tenant, "report", runId), requestId: tenant.requestId, code: (error as Error).name });
+    console.error("report workflow could not be created", { tenant: tenantKey(tenant, "report", runId), requestId: tenant.requestId, code: safeCode(error) });
     await forTenant(tenant, "write", (db) => db.query(MARK_START_FAILED_SQL, [tenant.orgId, runId, NOT_STARTED_REASON])).catch((markError: unknown) => {
       // Left "starting": shown as failed after STALE_START_SECONDS and closed on the next start.
-      console.error("report start could not be marked failed", { tenant: tenantKey(tenant, "report", runId), code: (markError as Error).name });
+      console.error("report start could not be marked failed", { tenant: tenantKey(tenant, "report", runId), code: safeCode(markError) });
     });
     return { run_id: runId, year, months, status: "failed", reason: NOT_STARTED_REASON };
   }

@@ -6,6 +6,8 @@ import { databaseUnavailable, type TenantDb } from "../db/tenant-db";
 import { recordOrderWithEvents } from "../events/order-events";
 import { EventsNotReady } from "../events/outbox";
 import type { Tenant } from "../tenant";
+// Step 16: names typed by the model or read from a CSV are echoed on one quoted line (section 7.1).
+import { shown } from "../security/confirmations";
 
 const MAX_LINES = 25;
 
@@ -66,15 +68,15 @@ export async function recordOrder(db: TenantDb, orgId: string, args: CreateOrder
   // The same message whether the customer is missing or belongs to another company: the query
   // never looks outside this company, so it cannot tell, and neither can the caller.
   const customers = (await db.query<{ customer_id: number; name: string }>(FIND_CUSTOMER_SQL, [orgId, args.customer])).rows;
-  if (customers.length === 0) throw new OrderProblem(`No customer named "${args.customer}" was found in your company's records. Check the name or use their email.`);
-  if (customers.length > 1) throw new OrderProblem(`More than one customer is named "${args.customer}". Use the customer's email address instead.`);
+  if (customers.length === 0) throw new OrderProblem(`No customer named ${shown(args.customer, 120)} was found in your company's records. Check the name or use their email.`);
+  if (customers.length > 1) throw new OrderProblem(`More than one customer is named ${shown(args.customer, 120)}. Use the customer's email address instead.`);
   const customer = customers[0] as { customer_id: number; name: string };
 
   const wanted = args.items.map((item) => item.product.toLowerCase());
   const products = (await db.query<{ product_id: number; name: string }>(FIND_PRODUCTS_SQL, [orgId, wanted])).rows;
   const byName = new Map(products.map((p) => [p.name.toLowerCase(), p]));
   const missing = args.items.filter((item) => !byName.has(item.product.toLowerCase())).map((item) => `"${item.product}"`);
-  if (missing.length > 0) throw new OrderProblem(`No product named ${missing.join(", ")} was found in your company's catalog. Check the exact names.`);
+  if (missing.length > 0) throw new OrderProblem(`No product named ${missing.map((name) => shown(name, 120)).join(", ")} was found in your company's catalog. Check the exact names.`);
   if (products.length !== wanted.length) throw new OrderProblem("Two catalog products differ only in capital letters. Use the exact names.");
 
   const inserted = (await db.query<{ order_id: number }>(INSERT_ORDER_SQL, [orgId, args.order_ref, customer.customer_id, orderDate])).rows[0];

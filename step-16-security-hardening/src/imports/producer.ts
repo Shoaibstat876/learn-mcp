@@ -3,6 +3,7 @@ import { forTenant, type TenantDb } from "../db/tenant-db";
 import { tenantKey, toEnvelope, type Tenant, type TenantEnvelope } from "../tenant";
 import { clip, groupForSend, newImportId, toBatches, type ImportRow, type RowProblem } from "./csv";
 import type { ImportMessage } from "./messages";
+import { safeCode } from "../security/safe-log";
 
 // Step 12: the producer side of bulk_import_orders. It runs inside the tool call and must answer
 // in a second, so it only records the import and puts its batches on the queue; the consumer does
@@ -90,7 +91,7 @@ export async function startImport(
   } catch (error) {
     // Some messages may have been queued before the failure. Their consumers will find the import
     // failed and settle their rows as failed too, unless they already recorded them (then done).
-    console.error("import batches could not be queued", { ...log, code: (error as Error).name });
+    console.error("import batches could not be queued", { ...log, code: safeCode(error) });
     const unsent = parsed.rows.map((row) => ({ row: row.row, reason: NOT_QUEUED_REASON }));
     try {
       await forTenant(tenant, "write", async (db) => {
@@ -100,7 +101,7 @@ export async function startImport(
     } catch (markError) {
       // Both the queue and the database failed. The import stays "queuing" until reconciliation
       // (registered in step 0) closes it, retrying until the database is back.
-      console.error("import could not be marked failed", { ...log, code: (markError as { code?: string }).code ?? (markError as Error).name });
+      console.error("import could not be marked failed", { ...log, code: safeCode(markError) });
     }
     return { ...base, status: "failed", queued_rows: 0, reason: NOT_QUEUED_REASON };
   }
@@ -109,7 +110,7 @@ export async function startImport(
     await forTenant(tenant, "write", (db) => db.query(MARK_QUEUED_SQL, [tenant.orgId, importId]));
   } catch (error) {
     // Harmless: the batches are on the queue and the consumers finish the import from "queuing".
-    console.error("import could not be marked queued", { ...log, code: (error as { code?: string }).code ?? (error as Error).name });
+    console.error("import could not be marked queued", { ...log, code: safeCode(error) });
   }
   console.log("import queued", { ...log, rows: parsed.total, batches: batches.length });
   return { ...base, status: "queued", queued_rows: parsed.rows.length };

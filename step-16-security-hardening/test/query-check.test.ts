@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import * as audit from "../src/db/audit";
 import * as comparisons from "../src/db/comparisons";
 import * as events from "../src/db/events";
 import * as imports from "../src/db/imports";
@@ -25,7 +26,7 @@ import { seedVictim, withOwnerRollback } from "./sales-helpers";
 //      for a company with NO data, must return nothing, while other companies have plenty.
 // Planted bug 3 shows the matrix cannot catch such a query, and both checks can.
 
-const BUSINESS_TABLE = /\b(public\.(categories|customers|products|orders|order_items|tenants|company_settings|company_playbooks|policy_documents|policy_passages|imports|import_rows|reports|event_outbox)|staging\.\w+)\b/;
+const BUSINESS_TABLE = /\b(public\.(categories|customers|products|orders|order_items|tenants|company_settings|company_playbooks|policy_documents|policy_passages|imports|import_rows|reports|event_outbox|audit_log)|staging\.\w+)\b/;
 
 /** Every SQL text exported by the modules in src/db, found automatically so none is forgotten. */
 function allQueries(): { name: string; sql: string }[] {
@@ -34,7 +35,7 @@ function allQueries(): { name: string; sql: string }[] {
     if (typeof value === "string" && /\b(SELECT|INSERT|UPDATE|DELETE)\b/.test(value)) found.push({ name, sql: value });
     else if (value !== null && typeof value === "object") for (const [key, inner] of Object.entries(value)) visit(`${name}.${key}`, inner);
   };
-  for (const [moduleName, module] of Object.entries({ comparisons, events, imports, orders, playbook, policies, questions, reports, schema, settings })) {
+  for (const [moduleName, module] of Object.entries({ audit, comparisons, events, imports, orders, playbook, policies, questions, reports, schema, settings })) {
     for (const [key, value] of Object.entries(module)) visit(`${moduleName}.${key}`, value);
   }
   return found;

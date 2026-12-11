@@ -3,6 +3,7 @@ import * as z from "zod";
 import { ALL_TIME, MAX_LIMIT, QUESTION_NAMES, QUESTIONS } from "../db/questions";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import type { Tenant } from "../tenant";
+import { readLimitError } from "../state/rate-limit";
 
 const questionList = QUESTION_NAMES.map((name) => `${name}: ${QUESTIONS[name].description}`).join(" ");
 
@@ -46,6 +47,9 @@ export function registerAnswerBusinessQuestion(server: McpServer, tenant: Tenant
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ question, from, to, limit }) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const spec = QUESTIONS[question];
       const period = { from: from ?? ALL_TIME.from, to: to ?? ALL_TIME.to };
       const wanted = limit ?? spec.defaultLimit;

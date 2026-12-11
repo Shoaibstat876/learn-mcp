@@ -41,6 +41,8 @@ export default defineConfig(async () => {
             BETTER_AUTH_URL: "http://localhost",
             // A fixed value for the local test database only. It protects nothing real.
             BETTER_AUTH_SECRET: "test-only-value-not-used-anywhere-else-0123456789",
+          // Step 16: seals confirmations in tests only. It protects nothing real.
+          REQUEST_STATE_HMAC_KEY: "test-only-confirmation-key-not-used-anywhere-else-0123456789",
             // Test requests carry no client address, so they would all share one rate-limit
             // bucket. test/auth-security.test.ts checks rate limiting with its own instance.
             AUTH_RATE_LIMIT: "off",

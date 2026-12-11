@@ -1,4 +1,5 @@
 import { ProtocolError, ProtocolErrorCode, type McpServer } from "@modelcontextprotocol/server";
+import { takeReadSlotOrThrow } from "../state/rate-limit";
 import * as z from "zod";
 import { userStateFor } from "../state/user-state";
 import type { Tenant } from "../tenant";
@@ -62,11 +63,14 @@ function unknownEvent(name: string): ProtocolError {
 export function registerEventMethods(server: McpServer, tenant: Tenant, era: "legacy" | "modern"): void {
   server.server.setRequestHandler("events/list", { params: ListParams }, async () => {
     requireModern(era);
+    // Step 16: one read slot (READ_LIMIT), after the era check so a refused request costs nothing.
+    await takeReadSlotOrThrow(tenant);
     return { events: eventCatalog() };
   });
 
   server.server.setRequestHandler("events/poll", { params: PollParams }, async (params) => {
     requireModern(era);
+    await takeReadSlotOrThrow(tenant);
     const name = EventNameSchema.safeParse(params.name);
     if (!name.success) throw unknownEvent(params.name);
     if (params.arguments !== undefined && Object.keys(params.arguments).length > 0) {

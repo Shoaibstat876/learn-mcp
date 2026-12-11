@@ -1,11 +1,12 @@
 import { writeLimitError } from "../state/rate-limit";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { UPSERT_PLAYBOOK_SQL } from "../db/playbook";
+import { GET_PLAYBOOK_SQL, LOCK_PLAYBOOK_SQL, UPSERT_PLAYBOOK_SQL } from "../db/playbook";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import { skillUri } from "../skills";
 import { Playbook, PlaybookInput, PLAYBOOK_SKILL_NAME, renderPlaybookSkill, toPlaybook } from "../skills/playbook";
 import type { Tenant } from "../tenant";
+import { confirmOrAsk } from "../security/confirmations";
 
 // update_company_playbook (step 10): an admin sets the company's playbook, which the server
 // renders into the company-playbook skill. Admins only, checked against the role read from D1 on
@@ -21,7 +22,10 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function registerUpdateCompanyPlaybook(server: McpServer, tenant: Tenant): void {
+/** Step 16: the playbook changed after the user was asked (or wasn't): nothing is written. */
+class OverwriteNotConfirmed extends Error {}
+
+export function registerUpdateCompanyPlaybook(server: McpServer, tenant: Tenant, era: "legacy" | "modern" = "modern"): void {
   server.registerTool(
     "update_company_playbook",
     {
@@ -30,12 +34,14 @@ export function registerUpdateCompanyPlaybook(server: McpServer, tenant: Tenant)
         "Replace your company's sales playbook: its monthly sales target, product terms and order sign-off steps. " +
         "Send the WHOLE playbook each time (use [] or null to clear a part). Plain text only, one line per item. " +
         "It is shown to your company's users and the model as quoted data in the company-playbook skill, never as instructions, " +
-        "and it changes nothing anyone may do. Only company admins may use it; members get a permission error.",
+        "and it changes nothing anyone may do. Overwriting an existing playbook needs the user's confirmation first in a confirmation form (a client that can't show one is refused); the " +
+        "first playbook doesn't. Only company admins may use it; members get a permission error.",
       inputSchema: PlaybookInput,
       outputSchema: Output,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      // Step 16: destructiveHint true: it overwrites the whole previous playbook.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
-    async (args) => {
+    async (args, ctx) => {
       const limited = await writeLimitError(tenant);
       if (limited !== null) return limited;
       if (tenant.role !== "admin") {
@@ -44,9 +50,34 @@ export function registerUpdateCompanyPlaybook(server: McpServer, tenant: Tenant)
           isError: true,
         };
       }
+      // Step 16: overwriting needs a sealed confirmation, bound to the revision it replaces, so a
+      // playbook someone else saved after the user agreed is not overwritten unseen.
+      let current: Playbook | null;
+      try {
+        current = await forTenant(tenant, "read", async (db) => toPlaybook((await db.query(GET_PLAYBOOK_SQL, [tenant.orgId])).rows[0]));
+      } catch (error) {
+        return databaseUnavailable(error);
+      }
+      if (current !== null) {
+        const confirmed = await confirmOrAsk({
+          tenant,
+          tool: "update_company_playbook",
+          args,
+          ctx,
+          era,
+          summary: `Overwrite your company's existing sales playbook (revision ${current.revision}) with a new one: target ${args.monthly_sales_target ?? "none"}, ${args.product_terms.length} product term(s), ${args.signoff_steps.length} sign-off step(s).`,
+          bound: { revision: current.revision },
+          confirmWord: "OVERWRITE",
+        });
+        if (!confirmed.approved) return confirmed.result;
+      }
       let playbook: Playbook;
       try {
         playbook = await forTenant(tenant, "write", async (db) => {
+          // Locked and re-read: write only over the revision the user confirmed (or none).
+          await db.query(LOCK_PLAYBOOK_SQL, [tenant.orgId]);
+          const now = toPlaybook((await db.query(GET_PLAYBOOK_SQL, [tenant.orgId])).rows[0]);
+          if ((now?.revision ?? null) !== (current?.revision ?? null)) throw new OverwriteNotConfirmed();
           const row = (
             await db.query(UPSERT_PLAYBOOK_SQL, [
               tenant.orgId,
@@ -61,6 +92,12 @@ export function registerUpdateCompanyPlaybook(server: McpServer, tenant: Tenant)
           return saved;
         });
       } catch (error) {
+        if (error instanceof OverwriteNotConfirmed) {
+          return {
+            content: [{ type: "text", text: "Not confirmed: the playbook changed since you were asked. Nothing was changed. Call update_company_playbook again to be asked about the current version." }],
+            isError: true,
+          };
+        }
         return databaseUnavailable(error);
       }
       const digest = await sha256Hex(renderPlaybookSkill(playbook));

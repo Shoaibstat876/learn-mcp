@@ -1,4 +1,4 @@
-import { writeLimitError } from "../state/rate-limit";
+import { readLimitError, writeLimitError } from "../state/rate-limit";
 import { env } from "cloudflare:workers";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
@@ -7,6 +7,7 @@ import { COMPANY_ROLES } from "../auth/config";
 import { GET_SETTINGS_SQL, UPSERT_SETTINGS_SQL } from "../db/settings";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import { tenantKey, type Tenant } from "../tenant";
+import { confirmOrAsk, shown } from "../security/confirmations";
 
 // The company tools (step 07). Each is bound to the tenant resolved from the verified token; none
 // takes a company or user id. Admin-only tools check the role read from D1 on THIS request.
@@ -45,6 +46,9 @@ function registerListMyCompanies(server: McpServer, tenant: Tenant): void {
       annotations: READ_ONLY,
     },
     async () => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const companies = await userCompanies(tenant.userId, tenant.orgId);
       const lines = companies.map((c) => `- ${JSON.stringify(c.name)} | ${c.role}${c.current ? " | CURRENT (this connection)" : ""}`);
       const text = [
@@ -103,6 +107,9 @@ function registerGetCompanySettings(server: McpServer, tenant: Tenant): void {
       annotations: READ_ONLY,
     },
     async () => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const key = settingsKey(tenant);
       let settings = await env.SETTINGS_KV.get<Settings>(key, "json");
       let source = "cache";
@@ -238,22 +245,27 @@ function registerInviteMember(server: McpServer, tenant: Tenant): void {
 
 const RemoveOutput = z.object({ status: z.enum(["removed", "not_member", "self", "last_admin"]), email: z.string() });
 
-function registerRemoveMember(server: McpServer, tenant: Tenant): void {
+function registerRemoveMember(server: McpServer, tenant: Tenant, era: "legacy" | "modern"): void {
   server.registerTool(
     "remove_member",
     {
       title: "Remove a member (admins only)",
       description:
         "Remove a person from your company by their email address. They lose access on their very next call, whatever " +
-        "tokens they hold. You cannot remove yourself or the company's last admin. Only company admins may use it.",
+        "tokens they hold. You cannot remove yourself or the company's last admin. Only company admins may use it. " +
+        "The user must confirm first in a confirmation form (a client that can't show one is refused); nothing changes until they do.",
       inputSchema: z.object({ email: Email.describe("The email address of the member to remove.") }),
       outputSchema: RemoveOutput,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async ({ email }) => {
+    async (args, ctx) => {
+      const { email } = args;
       const limited = await writeLimitError(tenant);
       if (limited !== null) return limited;
       if (tenant.role !== "admin") return forbidden("remove members");
+      // Step 16: a sealed confirmation, bound to this company, admin, tool and email, before any change.
+      const confirmed = await confirmOrAsk({ tenant, tool: "remove_member", args, ctx, era, summary: `Remove the member ${shown(email, 254)} from your company. They lose access on their very next call.`, confirmWord: email });
+      if (!confirmed.approved) return confirmed.result;
       const outcome = await removeFromCompany(tenant.orgId, tenant.userId, email);
       const messages: Record<typeof outcome.kind, string> = {
         removed: `Removed ${email} from your company. Their next call is refused.`,
@@ -269,10 +281,10 @@ function registerRemoveMember(server: McpServer, tenant: Tenant): void {
   );
 }
 
-export function registerCompanyTools(server: McpServer, tenant: Tenant): void {
+export function registerCompanyTools(server: McpServer, tenant: Tenant, era: "legacy" | "modern" = "modern"): void {
   registerListMyCompanies(server, tenant);
   registerGetCompanySettings(server, tenant);
   registerUpdateCompanySettings(server, tenant);
   registerInviteMember(server, tenant);
-  registerRemoveMember(server, tenant);
+  registerRemoveMember(server, tenant, era);
 }

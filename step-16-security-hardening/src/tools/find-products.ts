@@ -6,6 +6,7 @@ import { embeddingUnavailable, workerEmbedder } from "../search/embedder.ts";
 import { applyThreshold, codeTerms, THRESHOLDS } from "../search/ranking.ts";
 import { toPgVector } from "../search/vectors.ts";
 import type { Tenant } from "../tenant";
+import { readLimitError } from "../state/rate-limit";
 
 // find_products (step 08): the caller's catalog searched by meaning, from each product's
 // one-sentence description. Same rules as search_sales_policy: same model on both sides, the
@@ -56,6 +57,9 @@ export function registerFindProducts(server: McpServer, tenant: Tenant): void {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ need, limit }) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const embedder = workerEmbedder();
       const threshold = THRESHOLDS[embedder.id].product;
       let vector: number[];

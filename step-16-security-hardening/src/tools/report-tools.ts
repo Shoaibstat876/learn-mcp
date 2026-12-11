@@ -10,9 +10,11 @@ import { canUseTasks, getTask, registerTaskMethods, type TaskWorkflow } from "..
 import { createTaskResult, firstMonth } from "../reports/task-view";
 import { ReportSummarySchema, summaryLines, type ReportSummary } from "../reports/summary";
 import { APPROVAL_EVENT, CONFIRM_ABOVE_MONTHS, RunIdSchema, type Approval } from "../reports/workflow";
-import { writeLimitError } from "../state/rate-limit";
+import { readLimitError, writeLimitError } from "../state/rate-limit";
 import { tenantKey, type Tenant } from "../tenant";
 import { WIDGET_URIS } from "../widgets/resources";
+import { confirmOrAsk } from "../security/confirmations";
+import { safeCode } from "../security/safe-log";
 
 // Step 13: the three tools that drive the generate_sales_report Workflow (src/reports/workflow.ts).
 // start_sales_report returns a run ID at once; get_report_status and approve_report find the
@@ -272,6 +274,9 @@ export function registerReportTools(
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       let row: Row | null;
       try {
         row = await findReport(tenant, args.run_id ?? null);
@@ -335,15 +340,15 @@ export function registerReportTools(
       title: "Approve a sales report for publishing",
       description:
         "Approve a ready sales report (status awaiting_approval) in your company so its run publishes it. Company admins only. " +
-        "Check the report with get_report_status first, and confirm with the user before approving. The run re-checks, " +
+        "Check the report with get_report_status first. The user confirms the approval in a confirmation form (a client that can't show one is refused) before it is sent. The run re-checks, " +
         "right before publishing, that you are still an admin and that the person who started it is still a member; " +
         "if not, the report is refused instead. Call get_report_status afterwards to see the result.",
       inputSchema: ApproveReportInput,
       outputSchema: ApproveReportOutput,
-      // Publishes an existing report; nothing is removed. A second approval of the same run has no effect.
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      // Step 16: destructiveHint true: publishing can't be taken back. A second approval has no effect.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    async (args) => {
+    async (args, ctx) => {
       const limited = await writeLimitError(tenant);
       if (limited !== null) return limited;
       if (tenant.role !== "admin") {
@@ -365,11 +370,22 @@ export function registerReportTools(
               : `it is ${row.status} and can no longer be approved. Start a new report with start_sales_report`;
         return errorResult(`Report ${row.run_id} was not approved: ${why}.`);
       }
+      // Step 16: confirm, bound to this company, admin and run, before the approval event is sent.
+      const confirmed = await confirmOrAsk({
+        tenant,
+        tool: "approve_report",
+        args,
+        ctx,
+        era,
+        summary: `Approve sales report ${row.run_id} (${row.months} months ending ${row.year}-12) for publishing to your company. Publishing can't be undone.`,
+        confirmWord: "PUBLISH",
+      });
+      if (!confirmed.approved) return confirmed.result;
       try {
         const instance = await workflow().get(row.run_id);
         await instance.sendEvent({ type: APPROVAL_EVENT, payload: { approverId: tenant.userId, requestId: tenant.requestId } });
       } catch (error) {
-        console.error("report approval could not be sent", { tenant: tenantKey(tenant, "report", row.run_id), requestId: tenant.requestId, code: (error as Error).name });
+        console.error("report approval could not be sent", { tenant: tenantKey(tenant, "report", row.run_id), requestId: tenant.requestId, code: safeCode(error) });
         return errorResult(`The approval for report ${row.run_id} could not be sent just now. Nothing was published. Try approve_report again in a moment.`);
       }
       return {

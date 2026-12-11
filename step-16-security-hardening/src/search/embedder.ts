@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { testEmbedder } from "./test-embedder.ts";
 import { checkVectors, type Embedder } from "./vectors.ts";
+import { safeCode } from "../security/safe-log";
 
 // The Worker's embedder (step 08): @cf/baai/bge-m3 through the AI binding, or the deterministic
 // test embedder when EMBEDDER is "test" (only the tests set that). Every vector is checked for
@@ -35,7 +36,7 @@ export function workerEmbedder(): Embedder {
  * outage). It is recoverable and names no internals.
  */
 export function embeddingUnavailable(error: unknown) {
-  console.error("embedding failed", { name: (error as Error).name });
+  console.error("embedding failed", { code: safeCode(error) });
   return {
     content: [{ type: "text" as const, text: "The search model could not answer just now. Try the same request again later." }],
     isError: true,

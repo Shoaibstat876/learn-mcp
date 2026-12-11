@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import pg from "pg";
 import { SHARED_PLACEMENT, type DatabaseBinding, type Placement, type PlacementLookup, type Tenant } from "../tenant";
 import { PLACEMENT_SQL } from "./settings";
+import { safeCode } from "../security/safe-log";
 
 // The tenant router (step 07): the Worker's ONLY way to reach Neon. Every tool goes through
 // forTenant, which picks the database from the tenant context and never from tool input:
@@ -46,7 +47,7 @@ async function inTransaction<T>(
   const client = new pg.Client({ connectionString: connectionStringFor(database) });
   // Without a listener, a dropped connection is an unhandled 'error' event. Log the code only.
   client.on("error", (error: Error & { code?: string }) => {
-    console.error("postgres connection error", { code: error.code ?? error.name });
+    console.error("postgres connection error", { code: safeCode(error) });
   });
   await client.connect();
   try {
@@ -112,7 +113,7 @@ export const neonPlacements: PlacementLookup = {
  * nothing about the host, the SQL, the rows or the error text, which could leak details.
  */
 export function databaseUnavailable(error: unknown) {
-  console.error("sales query failed", { code: (error as { code?: string }).code ?? (error as Error).name });
+  console.error("sales query failed", { code: safeCode(error) });
   return {
     content: [{ type: "text" as const, text: "The sales database could not answer just now. Try the same request again in a moment." }],
     isError: true,

@@ -6,6 +6,7 @@ import { LIST_ORDERS_PAGE_SQL, LIST_ORDERS_TOTALS_SQL, containsPattern } from ".
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import type { Tenant } from "../tenant";
 import { WIDGET_URIS } from "../widgets/resources";
+import { readLimitError } from "../state/rate-limit";
 
 const DEFAULT_PAGE = 20;
 const MAX_PAGE = 50;
@@ -88,6 +89,9 @@ export function registerListOrders(server: McpServer, tenant: Tenant): void {
       _meta: { ui: { resourceUri: WIDGET_URIS.ordersTable } },
     },
     async (args) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const pageSize = args.page_size ?? DEFAULT_PAGE;
       const fingerprint = filterFingerprint(args);
       let after: { d: string; r: string } | null = null;

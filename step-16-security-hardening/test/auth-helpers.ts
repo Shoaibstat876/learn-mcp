@@ -83,7 +83,9 @@ export async function reconnect(user: SignedInUser, clientId: string, orgId: str
     response_type: "code",
     client_id: clientId,
     redirect_uri: REDIRECT_URI,
-    scope: "openid profile email offline_access",
+    // Step 16: ask for every Stockroom scope, as a client following the 401 challenge would; consent
+    // grants only those the role allows (a member gets read and write, an admin all three).
+    scope: "openid profile email offline_access stockroom:read stockroom:write stockroom:admin",
     state: "state-456",
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -161,7 +163,9 @@ export async function connectNewUser(
     response_type: "code",
     client_id: clientId,
     redirect_uri: REDIRECT_URI,
-    scope: "openid profile email offline_access",
+    // Step 16: ask for every Stockroom scope, as a client following the 401 challenge would; consent
+    // grants only those the role allows (a member gets read and write, an admin all three).
+    scope: "openid profile email offline_access stockroom:read stockroom:write stockroom:admin",
     state: "state-123",
     code_challenge: challenge,
     code_challenge_method: "S256",

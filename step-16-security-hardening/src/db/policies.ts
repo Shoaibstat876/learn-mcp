@@ -42,6 +42,15 @@ LIMIT $3`;
 // ---- add_policy_document: replace one document in ONE transaction -----------------------------
 
 /** 1. Drop the document's old passages (none for a new document). */
+/**
+ * Step 16: locks a company's document row if it exists, inside the write transaction, so whether
+ * the write REPLACES a document (and so needs a confirmation) can't change before it commits.
+ */
+export const LOCK_DOCUMENT_SQL = "SELECT 1 FROM public.policy_documents WHERE org_id = $1 AND document_id = $2 FOR UPDATE";
+
+/** Step 16: whether the company already has this document (the read before asking to confirm). */
+export const DOCUMENT_EXISTS_SQL = "SELECT 1 FROM public.policy_documents WHERE org_id = $1 AND document_id = $2";
+
 export const DELETE_PASSAGES_SQL = "DELETE FROM public.policy_passages WHERE org_id = $1 AND document_id = $2";
 
 /** 2. Create the document, or bump its version. Returns the new version and whether it existed. */

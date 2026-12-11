@@ -6,6 +6,7 @@ import { embeddingUnavailable, workerEmbedder } from "../search/embedder.ts";
 import { applyThreshold, THRESHOLDS, TOP_K } from "../search/ranking.ts";
 import { toPgVector } from "../search/vectors.ts";
 import type { Tenant } from "../tenant";
+import { readLimitError } from "../state/rate-limit";
 
 // search_sales_policy (step 08): search by meaning over the caller's company's policy passages.
 // The question is embedded with the same model as the passages, the nearest passages are found
@@ -55,6 +56,9 @@ export function registerSearchSalesPolicy(server: McpServer, tenant: Tenant): vo
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ question }) => {
+      // Step 16: one slot from the user's 120-per-minute read limit first.
+      const readLimited = await readLimitError(tenant);
+      if (readLimited !== null) return readLimited;
       const embedder = workerEmbedder();
       const threshold = THRESHOLDS[embedder.id].policy;
       let vector: number[];

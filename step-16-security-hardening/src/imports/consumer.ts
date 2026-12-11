@@ -1,4 +1,5 @@
 import type { MembershipLookup } from "../auth/config";
+import { safeCode } from "../audit/log";
 import {
   FINISH_IF_COMPLETE_SQL,
   INSERT_DONE_ROW_SQL,
@@ -81,8 +82,12 @@ function logFields(message: Pick<ImportMessage, "envelope" | "importId">) {
   return { tenant: tenantKey(message.envelope, "import", message.importId), requestId: message.envelope.requestId };
 }
 
+/**
+ * A short code for an error, safe to log: its own code or name, but only if it looks like a code.
+ * Step 16: never the message, which can carry SQL, a hostname or a value from the data.
+ */
 function errorCode(error: unknown): string {
-  return (error as { code?: string }).code ?? (error as Error).name ?? "unknown";
+  return safeCode(error);
 }
 
 async function settleFailed(db: TenantDb, orgId: string, importId: string, problems: readonly RowProblem[]): Promise<void> {
@@ -208,7 +213,7 @@ export async function handleImportMessage(body: unknown, deps: ConsumerDeps): Pr
   } catch (error) {
     // The transaction was rolled back: nothing of this message was written. Try it again later.
     if (error instanceof RoleLookupFailed) {
-      console.error("import message will retry: role lookup failed", { ...logFields(message), code: error.message });
+      console.error("import message will retry: role lookup failed", { ...logFields(message), code: error.code });
       return retry("lookup-failed");
     }
     console.error("import message will retry: database error", { ...logFields(message), code: errorCode(error) });
@@ -217,7 +222,12 @@ export async function handleImportMessage(body: unknown, deps: ConsumerDeps): Pr
 }
 
 /** D1 could not say whether the user may still import: never assume they may. */
-class RoleLookupFailed extends Error {}
+/** Step 16: carries only a safe code (errorCode), in its own field; its message is fixed text. */
+class RoleLookupFailed extends Error {
+  constructor(readonly code: string) {
+    super("role lookup failed");
+  }
+}
 
 /**
  * Handles one message from the dead-letter queue: its batch ran out of retries. Its rows that are

@@ -7,7 +7,7 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 // Every ID below is an all-zero placeholder until Step 16's own resources are created, so nothing
 // here can reach an earlier step's database, cache or queue.
 //
-// Secrets (BETTER_AUTH_SECRET) are never in this file: you set them in your own terminal with
+// Secrets (BETTER_AUTH_SECRET, and from step 16 REQUEST_STATE_HMAC_KEY) are never in this file: you set them in your own terminal with
 // `npx cf workers secrets update <NAME>`, and locally they come from .dev.vars (git-ignored).
 //
 // D1 migrations: cf has no `migrations_dir` setting. Apply migrations/ with
