@@ -1,0 +1,17 @@
+{
+  // TypeScript only type-checks this project. Wrangler bundles the code with esbuild.
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "isolatedModules": true,
+    // Node runs scripts/*.ts directly (type stripping), and Node needs the .ts in local imports.
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["./worker-configuration.d.ts", "node"]
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "test-node/**/*.ts"]
+}

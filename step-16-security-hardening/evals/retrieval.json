@@ -1,0 +1,17 @@
+{
+  "description": "The fixed retrieval question set (book lesson 19.16). Six questions per company: five the company's policies answer, in the user's own words, each with the document and line that must come back in the top three, and one the policies don't cover, which must abstain. Company keys name the policy sets in policies/. The same discount question is asked of both companies on purpose: each must get its own rule.",
+  "questions": [
+    { "id": "harbor-1", "company": "harbor", "question": "Can I give a 15% discount to a new customer?", "expect": { "document": "discounts", "line": 5 } },
+    { "id": "harbor-2", "company": "harbor", "question": "Who has to sign off if I want to knock 20% off an order?", "expect": { "document": "discounts", "line": 4 } },
+    { "id": "harbor-3", "company": "harbor", "question": "A customer opened a box and now wants their money back. What do we do?", "expect": { "document": "returns", "line": 4 } },
+    { "id": "harbor-4", "company": "harbor", "question": "How long do trade customers have to pay an invoice?", "expect": { "document": "credit-terms", "line": 3 } },
+    { "id": "harbor-5", "company": "harbor", "question": "What happens to an account that still hasn't paid after six weeks?", "expect": { "document": "credit-terms", "line": 6 } },
+    { "id": "harbor-6", "company": "harbor", "question": "What is the dress code for the warehouse team?", "expect": "abstain" },
+    { "id": "summit-1", "company": "summit", "question": "Can I give a 15% discount to a new customer?", "expect": { "document": "discounts", "line": 5 } },
+    { "id": "summit-2", "company": "summit", "question": "What is the biggest discount I am ever allowed to give?", "expect": { "document": "discounts", "line": 4 } },
+    { "id": "summit-3", "company": "summit", "question": "Can a shopper bring back toothpaste they already opened?", "expect": { "document": "returns", "line": 5 } },
+    { "id": "summit-4", "company": "summit", "question": "How much interest do we charge when a business customer pays late?", "expect": { "document": "credit-terms", "line": 5 } },
+    { "id": "summit-5", "company": "summit", "question": "How quickly does a refund reach the customer?", "expect": { "document": "returns", "line": 4 } },
+    { "id": "summit-6", "company": "summit", "question": "Do employees get paid parental leave?", "expect": "abstain" }
+  ]
+}
