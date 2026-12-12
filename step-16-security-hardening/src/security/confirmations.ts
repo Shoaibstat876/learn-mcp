@@ -25,13 +25,15 @@ import { approvalUrl, newApprovalId } from "./approvals";
 //     with a form and retries the same call with the answer and the sealed requestState. The SDK
 //     verifies the seal and expiry BEFORE the tool runs (ServerOptions.requestState.verify in
 //     src/server.ts) and refuses a tampered or expired one with -32602.
-//   Any other client, for a tool that opts in (browserApproval, clear_draft so far): the two-call
+//   Any other client, for a tool that opts in (browserApproval: all six tools above): the two-call
 //     fallback with a browser approval (issue #35, SECURITY.md section 6.2). The first call returns
 //     a summary, a sealed token and a link; the person approves on this server's own page, signed
 //     in with Better Auth (src/security/approvals.ts); the second call sends the token back as
 //     `confirmation` and goes ahead only if that recorded approval is approved, unused and matches.
 //     The token alone approves nothing, so a steered model sending it straight back changes nothing.
-//   Any other client, for the other tools: REFUSED, with no challenge (SECURITY.md, section 6.1).
+//   Any other client, for a tool that does not opt in: REFUSED, with no challenge (SECURITY.md, section 6.1).
+//   The tool runs its own checks (the caller's current role, the target as it is now) on EVERY call,
+//   the second one included, before it asks or checks; `bound` ties the approval to that target.
 //
 // On the way back the tool goes ahead only if the client still declares form elicitation, it sent
 // an elicitation answer "accept, yes", the seal is valid and unexpired, the company, user, tool and

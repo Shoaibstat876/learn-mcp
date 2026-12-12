@@ -6,7 +6,7 @@ import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import { skillUri } from "../skills";
 import { Playbook, PlaybookInput, PLAYBOOK_SKILL_NAME, renderPlaybookSkill, toPlaybook } from "../skills/playbook";
 import type { Tenant } from "../tenant";
-import { confirmOrAsk } from "../security/confirmations";
+import { ApprovalPendingFields, ConfirmationArgument, confirmOrAsk } from "../security/confirmations";
 
 // update_company_playbook (step 10): an admin sets the company's playbook, which the server
 // renders into the company-playbook skill. Admins only, checked against the role read from D1 on
@@ -15,6 +15,8 @@ import { confirmOrAsk } from "../security/confirmations";
 const Output = Playbook.extend({
   skill_uri: z.string().describe("The company-playbook skill this changes."),
   skill_digest: z.string().describe("SHA-256 of the skill's new SKILL.md. It changes with every update, so clients ask for approval again."),
+  // Step 16 (issue #35): while a browser approval is waiting, the result is the CURRENT playbook, unchanged.
+  ...ApprovalPendingFields,
 });
 
 async function sha256Hex(text: string): Promise<string> {
@@ -34,9 +36,9 @@ export function registerUpdateCompanyPlaybook(server: McpServer, tenant: Tenant,
         "Replace your company's sales playbook: its monthly sales target, product terms and order sign-off steps. " +
         "Send the WHOLE playbook each time (use [] or null to clear a part). Plain text only, one line per item. " +
         "It is shown to your company's users and the model as quoted data in the company-playbook skill, never as instructions, " +
-        "and it changes nothing anyone may do. Overwriting an existing playbook needs the user's confirmation first in a confirmation form (a client that can't show one is refused); the " +
+        "and it changes nothing anyone may do. Overwriting an existing playbook needs the user's confirmation first, in a confirmation form or, in a client that can't show one, on this server's browser approval page (then call again with the same arguments and the returned confirmation token). Never approve on the user's behalf; the " +
         "first playbook doesn't. Only company admins may use it; members get a permission error.",
-      inputSchema: PlaybookInput,
+      inputSchema: PlaybookInput.extend({ confirmation: ConfirmationArgument }),
       outputSchema: Output,
       // Step 16: destructiveHint true: it overwrites the whole previous playbook.
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -68,6 +70,8 @@ export function registerUpdateCompanyPlaybook(server: McpServer, tenant: Tenant,
           summary: `Overwrite your company's existing sales playbook (revision ${current.revision}) with a new one: target ${args.monthly_sales_target ?? "none"}, ${args.product_terms.length} product term(s), ${args.signoff_steps.length} sign-off step(s).`,
           bound: { revision: current.revision },
           confirmWord: "OVERWRITE",
+          browserApproval: true,
+          unchanged: { ...current, skill_uri: skillUri(PLAYBOOK_SKILL_NAME), skill_digest: `sha256:${await sha256Hex(renderPlaybookSkill(current))}` },
         });
         if (!confirmed.approved) return confirmed.result;
       }

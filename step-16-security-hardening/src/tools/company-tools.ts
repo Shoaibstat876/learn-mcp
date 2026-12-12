@@ -2,12 +2,12 @@ import { readLimitError, writeLimitError } from "../state/rate-limit";
 import { env } from "cloudflare:workers";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { inviteToCompany, removeFromCompany, userCompanies, INVITATION_DAYS } from "../auth";
+import { inviteToCompany, memberIdByEmail, removeFromCompany, userCompanies, INVITATION_DAYS } from "../auth";
 import { COMPANY_ROLES } from "../auth/config";
 import { GET_SETTINGS_SQL, UPSERT_SETTINGS_SQL } from "../db/settings";
 import { databaseUnavailable, forTenant } from "../db/tenant-db";
 import { tenantKey, type Tenant } from "../tenant";
-import { confirmOrAsk, shown } from "../security/confirmations";
+import { ApprovalPendingFields, ConfirmationArgument, confirmOrAsk, shown } from "../security/confirmations";
 
 // The company tools (step 07). Each is bound to the tenant resolved from the verified token; none
 // takes a company or user id. Admin-only tools check the role read from D1 on THIS request.
@@ -243,7 +243,8 @@ function registerInviteMember(server: McpServer, tenant: Tenant): void {
   );
 }
 
-const RemoveOutput = z.object({ status: z.enum(["removed", "not_member", "self", "last_admin"]), email: z.string() });
+// Step 16 (issue #35): "approval_needed" while a browser approval is waiting; nothing has changed then.
+const RemoveOutput = z.object({ status: z.enum(["removed", "not_member", "self", "last_admin", "approval_needed"]), email: z.string(), ...ApprovalPendingFields });
 
 function registerRemoveMember(server: McpServer, tenant: Tenant, era: "legacy" | "modern"): void {
   server.registerTool(
@@ -253,8 +254,8 @@ function registerRemoveMember(server: McpServer, tenant: Tenant, era: "legacy" |
       description:
         "Remove a person from your company by their email address. They lose access on their very next call, whatever " +
         "tokens they hold. You cannot remove yourself or the company's last admin. Only company admins may use it. " +
-        "The user must confirm first in a confirmation form (a client that can't show one is refused); nothing changes until they do.",
-      inputSchema: z.object({ email: Email.describe("The email address of the member to remove.") }),
+        "The user must confirm first, in a confirmation form or, in a client that can't show one, on this server's browser approval page (then call again with the same arguments and the returned confirmation token). Never approve on the user's behalf. Nothing changes until they do.",
+      inputSchema: z.object({ email: Email.describe("The email address of the member to remove."), confirmation: ConfirmationArgument }),
       outputSchema: RemoveOutput,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -263,15 +264,31 @@ function registerRemoveMember(server: McpServer, tenant: Tenant, era: "legacy" |
       const limited = await writeLimitError(tenant);
       if (limited !== null) return limited;
       if (tenant.role !== "admin") return forbidden("remove members");
-      // Step 16: a sealed confirmation, bound to this company, admin, tool and email, before any change.
-      const confirmed = await confirmOrAsk({ tenant, tool: "remove_member", args, ctx, era, summary: `Remove the member ${shown(email, 254)} from your company. They lose access on their very next call.`, confirmWord: email });
+      // Step 16: a sealed confirmation, bound to this company, admin, tool and email, and to the
+      // membership the email has NOW, before any change. The role check above runs again on the
+      // second call of a browser approval, so an admin demoted in between is refused there.
+      const memberId = await memberIdByEmail(tenant.orgId, email);
+      const confirmed = await confirmOrAsk({
+        tenant,
+        tool: "remove_member",
+        args,
+        ctx,
+        era,
+        summary: `Remove the member ${shown(email, 254)} from your company. They lose access on their very next call.`,
+        bound: { member: memberId },
+        confirmWord: email,
+        browserApproval: true,
+        unchanged: { status: "approval_needed", email },
+      });
       if (!confirmed.approved) return confirmed.result;
-      const outcome = await removeFromCompany(tenant.orgId, tenant.userId, email);
+      // Only the membership the user confirmed: a different one (or none) under this email is never removed.
+      const outcome = await removeFromCompany(tenant.orgId, tenant.userId, email, memberId);
       const messages: Record<typeof outcome.kind, string> = {
         removed: `Removed ${email} from your company. Their next call is refused.`,
         not_member: `${email} is not a member of your company. Nothing was changed.`,
         self: "You cannot remove yourself. Ask another admin to do it.",
         last_admin: `${email} is your company's last admin and cannot be removed. Make someone else an admin first.`,
+        changed: `Not confirmed: ${email}'s membership changed after the user confirmed. Nothing was changed. Ask the user again.`,
       };
       const ok = outcome.kind === "removed" || outcome.kind === "not_member";
       return ok

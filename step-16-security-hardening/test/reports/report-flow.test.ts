@@ -295,8 +295,8 @@ describe("Step 16: approve_report is sent only after the admin types PUBLISH (SE
     const text = (r: Awaited<ReturnType<typeof callToolWithForm>>) => r.body.result?.content?.[0]?.text ?? "";
 
     useToken(owner.user.accessToken);
-    // A client without the form is refused outright: nothing is asked or sent.
-    expect((await callTool("approve_report", args)).body.result?.content[0]?.text).toMatch(/^Not confirmed:/);
+    // A client without the form gets only a browser-approval link (issue #35): nothing is sent.
+    expect((await callTool("approve_report", args)).body.result?.content[0]?.text).toMatch(/^Approval needed:/);
     await stillWaiting();
     // Declined, then mistyped.
     expect(text(await callToolWithForm("approve_report", args, { requestState: await ask(), form: { action: "decline" } }))).toContain("you cancelled");
@@ -314,6 +314,41 @@ describe("Step 16: approve_report is sent only after the admin types PUBLISH (SE
     // The same answer again is refused before anything is sent: as already used (single use) or, if
     // the run has published by then, as already published. Either way nothing is sent twice.
     expect(text(await callToolWithForm("approve_report", args, { requestState: ownersState, form: { action: "accept", typed: "PUBLISH" } }))).toMatch(/already used|already published/);
+    const row = await waitForRow(owner.user.orgId, started.run_id, finished);
+    expect({ status: row.status, approved_by: row.approved_by }).toEqual({ status: "published", approved_by: owner.user.userId });
+  });
+});
+
+describe("Step 16 (issue #35): approve_report through the browser approval, for a client without the form", () => {
+  it("the first call sends nothing; the second call, after the admin approves on the page, sends the approval once", { timeout: TEST_TIMEOUT }, async () => {
+    const owner = await newCompany();
+    const started = await startReport(owner.tenant, YEAR, workflow());
+    await waitForRow(owner.user.orgId, started.run_id, ready);
+    const args = { run_id: started.run_id };
+    const stillWaiting = async () => {
+      expect((await rowOf(owner.user.orgId, started.run_id))?.status).toBe("awaiting_approval");
+      expect(PAUSED).toContain((await (await env.SALES_REPORTS.get(started.run_id)).status()).status);
+    };
+    const text = (r: Awaited<ReturnType<typeof callTool>>) => r.body.result?.content?.[0]?.text ?? "";
+
+    useToken(owner.user.accessToken);
+    const first = await callTool("approve_report", args);
+    expect(text(first)).toMatch(/^Approval needed: Approve sales report/);
+    const pending = structured<{ approval_sent: boolean; approval_url: string; confirmation: string }>(first);
+    expect(pending.approval_sent).toBe(false);
+    await stillWaiting();
+    // The token sent straight back, as a steered model would: nothing is sent.
+    expect(text(await callTool("approve_report", { ...args, confirmation: pending.confirmation }))).toMatch(/^Not confirmed: the user has not approved it in the browser yet/);
+    await stillWaiting();
+    // The owner approves on the page, signed in with their own Better Auth session.
+    const id = new URL(pending.approval_url).searchParams.get("id") ?? "";
+    expect(await owner.user.browser.getJson(`/api/approvals/${id}`)).toMatchObject({ tool: "approve_report", word: "PUBLISH", status: "pending" });
+    expect(await owner.user.browser.postJson(`/api/approvals/${id}`, { decision: "approve", typed: "PUBLISH" })).toMatchObject({ status: "approved" });
+    await stillWaiting(); // approving on the page sends nothing by itself
+    const approved = await callTool("approve_report", { ...args, confirmation: pending.confirmation });
+    expect(structured<{ approval_sent: boolean }>(approved).approval_sent).toBe(true);
+    // Reused: refused before anything is sent (already used, or already published).
+    expect(text(await callTool("approve_report", { ...args, confirmation: pending.confirmation }))).toMatch(/already used|already published/);
     const row = await waitForRow(owner.user.orgId, started.run_id, finished);
     expect({ status: row.status, approved_by: row.approved_by }).toEqual({ status: "published", approved_by: owner.user.userId });
   });

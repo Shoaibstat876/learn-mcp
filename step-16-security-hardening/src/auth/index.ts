@@ -56,11 +56,21 @@ export async function inviteToCompany(orgId: string, inviterId: string, email: s
   return { kind: "invited", invitationId: invitation.id, expiresAt: expiresAt.toISOString() };
 }
 
-export type RemoveOutcome = { kind: "removed" } | { kind: "not_member" } | { kind: "self" } | { kind: "last_admin" };
+export type RemoveOutcome = { kind: "removed" } | { kind: "not_member" } | { kind: "self" } | { kind: "last_admin" } | { kind: "changed" };
 
-/** Removes `email` from the caller's company. Their next call with any token is refused. */
-export async function removeFromCompany(orgId: string, callerId: string, email: string): Promise<RemoveOutcome> {
+/** Step 16: the membership `email` has in the company now (its member row id), or null. */
+export async function memberIdByEmail(orgId: string, email: string): Promise<string | null> {
+  return (await findMemberByEmail(env.DB, orgId, email))?.memberId ?? null;
+}
+
+/**
+ * Removes `email` from the caller's company. Their next call with any token is refused.
+ * Step 16: with `expectedMemberId`, only that exact membership (the one the user confirmed): if the
+ * email now belongs to another membership, or to none, nothing is removed ("changed").
+ */
+export async function removeFromCompany(orgId: string, callerId: string, email: string, expectedMemberId?: string | null): Promise<RemoveOutcome> {
   const member = await findMemberByEmail(env.DB, orgId, email);
+  if (expectedMemberId !== undefined && (member?.memberId ?? null) !== expectedMemberId) return { kind: "changed" };
   if (member === null) return { kind: "not_member" };
   // An admin cannot remove themselves here, so a company can never lose its last admin by mistake.
   if (member.userId === callerId) return { kind: "self" };

@@ -241,7 +241,7 @@ describe("add_policy_document: a new document is saved at once; replacing one ne
       const created = await confirmTool("add_policy_document", v1, id);
       expect({ asked: created.asked, version: created.body.result?.structuredContent?.version }).toEqual({ asked: false, version: 1 });
 
-      expect((await callTool("add_policy_document", v2)).body.result?.content[0]?.text).toMatch(/^Not confirmed:/);
+      expect((await callTool("add_policy_document", v2)).body.result?.content[0]?.text).toMatch(/^Approval needed:/); // browser link only (issue #35)
       expect(text(await decline("add_policy_document", v2, await ask("add_policy_document", v2)))).toContain("you cancelled");
       expect(text(await answer("add_policy_document", v2, await ask("add_policy_document", v2), "returns"))).toContain("did not match");
       // Asked about v2, then sent v3: the details changed.
@@ -251,7 +251,9 @@ describe("add_policy_document: a new document is saved at once; replacing one ne
 
       const replaced = await answer("add_policy_document", v2, state, id);
       expect(replaced.body.result?.structuredContent).toMatchObject({ version: 2, replaced: true });
-      expect(text(await answer("add_policy_document", v2, state, id))).toContain("already used");
+      // Step 16: the approval is bound to the version it replaces, so once version 2 exists a replay is
+      // refused by that binding ("details changed") before the single-use check ("already used").
+      expect(text(await answer("add_policy_document", v2, state, id))).toMatch(/details changed|already used/);
     });
     expect(await version()).toBe(2);
   });
@@ -297,7 +299,7 @@ describe("remove_member: the member stays until the admin types their email", ()
     const args = { email };
 
     await as(admin, async () => {
-      expect((await callTool("remove_member", args)).body.result?.content[0]?.text).toMatch(/^Not confirmed:/);
+      expect((await callTool("remove_member", args)).body.result?.content[0]?.text).toMatch(/^Approval needed:/); // browser link only (issue #35)
       expect(text(await decline("remove_member", args, await ask("remove_member", args)))).toContain("you cancelled");
       expect(text(await answer("remove_member", args, await ask("remove_member", args), "yes"))).toContain("did not match");
     });
@@ -310,7 +312,9 @@ describe("remove_member: the member stays until the admin types their email", ()
     expect(removed.body.result?.structuredContent?.status).toBe("removed");
     expect(await roleIn(admin.orgId, leaver.userId)).toBeNull();
     expect((await as(leaver, () => mcpRaw("tools/list"))).status).toBe(401);
-    expect(text(await as(admin, () => answer("remove_member", args, adminsState, email)))).toContain("already used");
+    // Step 16: bound to the membership it removes, so once it is gone a replay is refused by that
+    // binding ("details changed") before the single-use check ("already used").
+    expect(text(await as(admin, () => answer("remove_member", args, adminsState, email)))).toMatch(/details changed|already used/);
   });
 });
 
@@ -335,7 +339,7 @@ describe("bulk_import_orders: nothing is recorded or queued until IMPORT is type
     };
 
     await as(admin, async () => {
-      expect((await callTool("bulk_import_orders", args)).body.result?.content[0]?.text).toMatch(/^Not confirmed:/);
+      expect((await callTool("bulk_import_orders", args)).body.result?.content[0]?.text).toMatch(/^Approval needed:/); // browser link only (issue #35)
       await nothing();
       const state = await ask("bulk_import_orders", args);
       await nothing(); // asking records nothing

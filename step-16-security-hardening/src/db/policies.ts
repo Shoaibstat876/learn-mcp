@@ -46,10 +46,10 @@ LIMIT $3`;
  * Step 16: locks a company's document row if it exists, inside the write transaction, so whether
  * the write REPLACES a document (and so needs a confirmation) can't change before it commits.
  */
-export const LOCK_DOCUMENT_SQL = "SELECT 1 FROM public.policy_documents WHERE org_id = $1 AND document_id = $2 FOR UPDATE";
+export const LOCK_DOCUMENT_SQL = "SELECT version FROM public.policy_documents WHERE org_id = $1 AND document_id = $2 FOR UPDATE";
 
-/** Step 16: whether the company already has this document (the read before asking to confirm). */
-export const DOCUMENT_EXISTS_SQL = "SELECT 1 FROM public.policy_documents WHERE org_id = $1 AND document_id = $2";
+/** Step 16: the version of this document the company has now, if any (the read before asking to confirm). */
+export const DOCUMENT_EXISTS_SQL = "SELECT version FROM public.policy_documents WHERE org_id = $1 AND document_id = $2";
 
 export const DELETE_PASSAGES_SQL = "DELETE FROM public.policy_passages WHERE org_id = $1 AND document_id = $2";
 

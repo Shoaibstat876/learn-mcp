@@ -7,7 +7,7 @@ import { embeddingUnavailable, workerEmbedder } from "../search/embedder.ts";
 import { DOCUMENT_ID, DocumentError, MAX_DOCUMENT_CHARS, MAX_PASSAGES, splitDocument } from "../search/passages.ts";
 import { toPgVector } from "../search/vectors.ts";
 import type { Tenant } from "../tenant";
-import { confirmOrAsk, shown } from "../security/confirmations";
+import { ApprovalPendingFields, ConfirmationArgument, confirmOrAsk, shown } from "../security/confirmations";
 
 // add_policy_document (step 08, admins only): splits a document into one passage per rule,
 // embeds every passage through the Worker's AI binding, then replaces the previous version of
@@ -28,14 +28,17 @@ const Input = z.object({
     // The splitter repeats this check with a friendlier message; the schema stops huge payloads early.
     .max(MAX_DOCUMENT_CHARS, `A document may have at most ${MAX_DOCUMENT_CHARS} characters. Split it into smaller documents.`)
     .describe(`The document as plain text, ONE rule per line (numbered rules are fine). Lines starting with # are headings. At most ${MAX_PASSAGES} rules.`),
+  confirmation: ConfirmationArgument,
 });
 
 const Output = z.object({
   document_id: z.string(),
   title: z.string(),
-  version: z.number().int().describe("1 for a new document; higher when it replaced an older version."),
-  passages: z.number().int().describe("Rules stored, one passage each."),
+  // Step 16 (issue #35): version and passages are absent while a browser approval is waiting (nothing saved yet).
+  version: z.number().int().optional().describe("1 for a new document; higher when it replaced an older version."),
+  passages: z.number().int().optional().describe("Rules stored, one passage each."),
   replaced: z.boolean(),
+  ...ApprovalPendingFields,
 });
 
 function problem(text: string) {
@@ -53,7 +56,7 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant, era
       description:
         "Add a sales policy document to your company, or replace an existing one with the same document_id. The text is " +
         "split into one passage per line (one rule per line), each embedded for search_sales_policy and cited by its " +
-        "line number. Replacing removes the old version's rules, so the user confirms a replacement first in a confirmation form (a client that can't show one is refused) (adding a new " +
+        "line number. Replacing removes the old version's rules, so the user confirms a replacement first, in a confirmation form or, in a client that can't show one, on this server's browser approval page (then call again with the same arguments and the returned confirmation token). Never approve on the user's behalf (adding a new " +
         "document needs no confirmation). Only company admins may use it; it affects only your company.",
       inputSchema: Input,
       outputSchema: Output,
@@ -75,12 +78,17 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant, era
         throw error;
       }
       // Step 16: replacing deletes the old rules, so it needs a sealed confirmation; a new document doesn't.
-      let replaces: boolean;
+      // Bound to the version being replaced, so a version someone saved after the user agreed is not replaced unseen.
+      let currentVersion: number | null;
       try {
-        replaces = await forTenant(tenant, "read", async (db) => (await db.query(DOCUMENT_EXISTS_SQL, [tenant.orgId, document_id])).rows.length > 0);
+        currentVersion = await forTenant(tenant, "read", async (db) => {
+          const row = (await db.query<{ version: number }>(DOCUMENT_EXISTS_SQL, [tenant.orgId, document_id])).rows[0];
+          return row === undefined ? null : Number(row.version);
+        });
       } catch (error) {
         return databaseUnavailable(error);
       }
+      const replaces = currentVersion !== null;
       if (replaces) {
         const confirmed = await confirmOrAsk({
           tenant,
@@ -89,8 +97,10 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant, era
           ctx,
           era,
           summary: `Replace your company's existing policy document ${shown(document_id)} with a new version titled ${shown(title)} (${passages.length} rule(s)). The old version's rules are deleted.`,
-          bound: { replaces: true },
+          bound: { replaces: true, version: currentVersion },
           confirmWord: document_id,
+          browserApproval: true,
+          unchanged: { document_id, title, replaced: false },
         });
         if (!confirmed.approved) return confirmed.result;
       }
@@ -105,9 +115,10 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant, era
       let version: number;
       try {
         version = await forTenant(tenant, "write", async (db) => {
-          // Locked, so a document created after the check above can't be replaced unconfirmed.
-          const existsNow = (await db.query(LOCK_DOCUMENT_SQL, [tenant.orgId, document_id])).rows.length > 0;
-          if (existsNow && !replaces) throw new ReplaceNotConfirmed();
+          // Locked and re-read: a document created, or a version saved, after the check above is never
+          // replaced unconfirmed. Only the version the user confirmed (or none) may be replaced.
+          const locked = (await db.query<{ version: number }>(LOCK_DOCUMENT_SQL, [tenant.orgId, document_id])).rows[0];
+          if ((locked === undefined ? null : Number(locked.version)) !== currentVersion) throw new ReplaceNotConfirmed();
           await db.query(DELETE_PASSAGES_SQL, [tenant.orgId, document_id]);
           const saved = (await db.query<{ version: number }>(UPSERT_DOCUMENT_SQL, [tenant.orgId, document_id, title, passages.length, tenant.userId])).rows[0];
           if (saved === undefined) throw new Error("document upsert returned no row");
@@ -123,7 +134,7 @@ export function registerAddPolicyDocument(server: McpServer, tenant: Tenant, era
         });
       } catch (error) {
         if (error instanceof ReplaceNotConfirmed) {
-          return problem(`Not confirmed: "${document_id}" was created by someone else just now, so this would replace it. Nothing was changed. Call add_policy_document again to be asked to confirm.`);
+          return problem(`Not confirmed: "${document_id}" was created or changed by someone else just now. Nothing was changed. Call add_policy_document again to be asked to confirm.`);
         }
         return databaseUnavailable(error);
       }

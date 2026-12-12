@@ -13,7 +13,7 @@ import { APPROVAL_EVENT, CONFIRM_ABOVE_MONTHS, RunIdSchema, type Approval } from
 import { readLimitError, writeLimitError } from "../state/rate-limit";
 import { tenantKey, type Tenant } from "../tenant";
 import { WIDGET_URIS } from "../widgets/resources";
-import { confirmOrAsk } from "../security/confirmations";
+import { ApprovalPendingFields, ConfirmationArgument, confirmOrAsk } from "../security/confirmations";
 import { safeCode } from "../security/safe-log";
 
 // Step 13: the three tools that drive the generate_sales_report Workflow (src/reports/workflow.ts).
@@ -103,9 +103,10 @@ export type ReportStatus = z.infer<typeof ReportStatusOutput>;
 
 export const ApproveReportInput = z.object({
   run_id: RunIdSchema.describe("The run ID of a report in your company that is waiting for approval."),
+  confirmation: ConfirmationArgument,
 });
 
-export const ApproveReportOutput = z.object({ run_id: z.string(), approval_sent: z.boolean() });
+export const ApproveReportOutput = z.object({ run_id: z.string(), approval_sent: z.boolean(), ...ApprovalPendingFields });
 
 type Row = {
   run_id: string;
@@ -340,7 +341,7 @@ export function registerReportTools(
       title: "Approve a sales report for publishing",
       description:
         "Approve a ready sales report (status awaiting_approval) in your company so its run publishes it. Company admins only. " +
-        "Check the report with get_report_status first. The user confirms the approval in a confirmation form (a client that can't show one is refused) before it is sent. The run re-checks, " +
+        "Check the report with get_report_status first. The user confirms the approval in a confirmation form or, in a client that can't show one, on this server's browser approval page (then call again with the same arguments and the returned confirmation token). Never approve on the user's behalf, before it is sent. The run re-checks, " +
         "right before publishing, that you are still an admin and that the person who started it is still a member; " +
         "if not, the report is refused instead. Call get_report_status afterwards to see the result.",
       inputSchema: ApproveReportInput,
@@ -379,6 +380,9 @@ export function registerReportTools(
         era,
         summary: `Approve sales report ${row.run_id} (${row.months} months ending ${row.year}-12) for publishing to your company. Publishing can't be undone.`,
         confirmWord: "PUBLISH",
+        // The role and the report's status above are read again on the second call, before this.
+        browserApproval: true,
+        unchanged: { run_id: row.run_id, approval_sent: false },
       });
       if (!confirmed.approved) return confirmed.result;
       try {

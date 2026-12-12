@@ -1,6 +1,6 @@
-import { runInDurableObject } from "cloudflare:test";
+import { applyD1Migrations, env, runInDurableObject } from "cloudflare:test";
 import { createMcpHandler } from "agents/mcp/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type AuditEntry, type AuditSink } from "../../src/audit/log";
 import { SCOPE_ADMIN, SCOPE_READ, SCOPE_WRITE } from "../../src/auth/scopes";
 import { argumentsHash, canElicitForm, canonicalJson, codecFor, CONFIRMATION_TTL_SECONDS, shown, typedMatches } from "../../src/security/confirmations";
@@ -104,6 +104,11 @@ async function ask(who: Tenant, name: string, args: Record<string, unknown>) {
   return { requestState: r.body.result?.requestState ?? "", request: r.body.result?.inputRequests?.confirm };
 }
 
+// Step 16: remove_member reads the member's current membership (local D1) before it asks.
+beforeAll(async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+});
+
 const DRAFT: Draft = { draftRef: "draftref-confirm-1", customer: "Acme", lines: [{ product: "Widget", quantity: 3 }], createdAt: 1, updatedAt: 1 };
 async function seedDraft(who: Tenant, draft: Draft = DRAFT) {
   await runInDurableObject(userStateFor(who), async (_: UserState, state) => {
@@ -154,16 +159,17 @@ describe("the binding: company, user, tool and validated arguments", () => {
 });
 
 describe("a sealed challenge alone never authorizes a destructive write", () => {
-  it("a client without the form is refused, gets no challenge, and is told how to approve (tools without the browser fallback)", async () => {
-    // clear_draft now offers the browser approval instead (issue #35); the other five tools still refuse.
+  it("a client without the form gets no form challenge: only the browser-approval link (all six tools, issue #35)", async () => {
+    // Every destructive tool now offers the browser approval instead of refusing (SECURITY.md 6.2).
+    // The token it returns approves nothing until the person approves in the browser
+    // (test/offline/browser-approval*.test.ts).
     const who = tenant("admin");
     await seedDraft(who);
     const r = await call(who, "remove_member", { email: "member.one@example.com" }, { form: false });
-    expect(r.body.result?.isError).toBe(true);
-    expect(textOf(r)).toMatch(/^Not confirmed: remove_member changes data .* needs the user's approval in a confirmation form/);
-    expect(textOf(r)).toMatch(/use a chat app that supports MCP confirmation forms/);
-    expect(textOf(r)).not.toMatch(/v1\./); // nothing to send back
-    expect(r.body.result?.requestState).toBeUndefined();
+    expect(r.body.result?.isError).not.toBe(true);
+    expect(textOf(r)).toMatch(/^Approval needed: Remove the member "member\.one@example\.com"/);
+    expect(r.body.result?.structuredContent?.status).toBe("approval_needed");
+    expect(r.body.result?.requestState).toBeUndefined(); // no form challenge
     expect(await draftOf(who)).toEqual(DRAFT);
   });
 
@@ -321,7 +327,7 @@ describe("bulk_import_orders: approved once, before anything is recorded or queu
     expect(request?.params?.message).toMatch(/^Import 2 order\(s\) from 2 CSV row\(s\) into your company/);
     expect(request?.params?.message).not.toContain("Widget"); // no CSV content in the question
     expect(textOf(await call(admin, "bulk_import_orders", { csv: CSV_B }, { requestState, inputResponses: typed("IMPORT") }))).toMatch(/^Not confirmed: the details changed/);
-    expect(textOf(await call(admin, "bulk_import_orders", { csv: CSV_A }, { form: false }))).toMatch(/^Not confirmed: bulk_import_orders changes data/);
+    expect(textOf(await call(admin, "bulk_import_orders", { csv: CSV_A }, { form: false }))).toMatch(/^Approval needed: Import 2 order\(s\)/);
     expect(Object.keys(await watches(admin))).toEqual([]);
   });
 

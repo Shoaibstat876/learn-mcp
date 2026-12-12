@@ -10,7 +10,7 @@ import { RECONCILE_AFTER_MS } from "../imports/reconcile";
 import { readLimitError, writeLimitError } from "../state/rate-limit";
 import { MAX_WATCHED_IMPORTS, userStateFor } from "../state/user-state";
 import type { Tenant } from "../tenant";
-import { confirmOrAsk } from "../security/confirmations";
+import { ApprovalPendingFields, ConfirmationArgument, confirmOrAsk } from "../security/confirmations";
 
 // Step 12: bulk_import_orders (the producer) and get_import_status. The import itself runs in the
 // background, in the Worker's queue consumer (src/imports/consumer.ts).
@@ -37,18 +37,22 @@ export const BulkImportInput = z.object({
         "order_date is YYYY-MM-DD, not in the future; customer is the exact name or email; product the exact catalog name; " +
         "quantity a whole number 1-10000. Quote values that contain commas.",
     ),
+  confirmation: ConfirmationArgument,
 });
 
 const Failure = z.object({ row: z.number().int(), reason: z.string() });
 
+// Step 16 (issue #35): while a browser approval is waiting the status is "approval_needed", there is no
+// import_id yet, and nothing is registered or queued.
 export const BulkImportOutput = z.object({
-  import_id: z.string(),
-  status: z.enum(["queued", "done", "failed"]),
+  import_id: z.string().optional().describe("The import's ID. Absent only while approval_needed."),
+  status: z.enum(["queued", "done", "failed", "approval_needed"]),
   total_rows: z.number().int(),
   queued_rows: z.number().int(),
   rejected_rows: z.number().int(),
   batches: z.number().int(),
   reason: z.string().optional(),
+  ...ApprovalPendingFields,
 });
 
 export const ImportStatusInput = z.object({
@@ -104,8 +108,8 @@ export function registerImportTools(
         `The first line must be exactly: ${HEADER}. Rows are checked now; rows with problems are reported as failed with a ` +
         "reason, and the rest are recorded in the background, so this answers at once with an import ID. Then call " +
         "get_import_status with that ID until it says finished. Customers and products must already exist; this tool " +
-        "never creates them, and never changes or deletes existing orders. The user confirms each import once in a confirmation form (a client that can't show one is refused), before anything is " +
-        "recorded or queued.",
+        "never creates them, and never changes or deletes existing orders. The user confirms each import once, in a confirmation form or, in a client that can't show one, on this server's browser approval page (then call again with the same arguments and the returned confirmation token). Never approve on the user's behalf, " +
+        "before anything is recorded or queued.",
       inputSchema: BulkImportInput,
       outputSchema: BulkImportOutput,
       // Step 16: destructiveHint true. It never changes an existing order, but a bulk write of many
@@ -133,6 +137,8 @@ export function registerImportTools(
           (parsed.problems.length > 0 ? ` (${parsed.problems.length} row(s) fail the checks and will be skipped)` : "") +
           ". Recorded orders can't be removed from the chat.",
         confirmWord: "IMPORT",
+        browserApproval: true,
+        unchanged: { status: "approval_needed", total_rows: parsed.total, queued_rows: 0, rejected_rows: parsed.problems.length, batches: 0 },
       });
       if (!confirmed.approved) return confirmed.result;
 
