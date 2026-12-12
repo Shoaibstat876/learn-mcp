@@ -83,15 +83,16 @@ export { safeCode };
  * The outcome of a tool call, from its result's SHAPE and our own refusal helpers' fixed prefixes,
  * never from free text: "403 Forbidden:" (the admin role checks), "Rate limit reached:" (the
  * write and read limits), and the confirmations' "Not confirmed:"
- * (src/security/confirmations.ts). An input_required result is a confirmation being asked.
+ * (src/security/confirmations.ts). An input_required result is a confirmation being asked, and so
+ * is a result starting "Approval needed:" (the browser-approval fallback's first call, issue #35).
  * Any other error result is a tool error.
  */
 export function toolOutcome(result: unknown): AuditOutcome {
   const r = result as { isError?: unknown; resultType?: unknown; content?: { type?: unknown; text?: unknown }[] } | null | undefined;
   if (r?.resultType === "input_required") return "pending:confirmation";
-  if (r?.isError !== true) return "ok";
-  const first = r.content?.[0];
+  const first = r?.content?.[0];
   const text = first?.type === "text" && typeof first.text === "string" ? first.text : "";
+  if (r?.isError !== true) return text.startsWith("Approval needed:") ? "pending:confirmation" : "ok";
   if (text.startsWith("403 Forbidden:")) return "refused:role";
   if (text.startsWith("Rate limit reached:")) return "refused:rate_limit";
   if (text.startsWith("Not confirmed:")) return "refused:confirmation";

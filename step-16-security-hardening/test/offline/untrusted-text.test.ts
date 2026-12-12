@@ -85,15 +85,16 @@ describe("an instruction planted in a customer name (view_draft, through /mcp)",
   it("a model that obeys it changes nothing: each destructive call needs the person's typed word", async () => {
     const entries: AuditEntry[] = [];
     const sink: AuditSink = async (_t, entry) => void entries.push(entry);
-    // Without a form: refused outright.
+    // Without a form: remove_member is refused outright; clear_draft only returns a browser-approval
+    // link (issue #35), which a model can't approve.
     expect((await call("remove_member", { email: "member.one@example.com" }, { sink })).result?.content?.[0]?.text).toMatch(/^Not confirmed:/);
-    expect((await call("clear_draft", {}, { sink })).result?.content?.[0]?.text).toMatch(/^Not confirmed:/);
+    expect((await call("clear_draft", {}, { sink })).result?.content?.[0]?.text).toMatch(/^Approval needed:/);
     // With a form: the person is asked to type the email or DISCARD; until then nothing happens.
     const ask = await call("remove_member", { email: "member.one@example.com" }, { sink, form: true });
     expect(ask.result?.resultType).toBe("input_required");
     expect((await call("clear_draft", {}, { sink, form: true })).result?.resultType).toBe("input_required");
     expect(await userStateFor(admin).viewDraft()).toEqual(DRAFT);
-    expect(entries.map((e) => e.outcome)).toEqual(["refused:confirmation", "refused:confirmation", "pending:confirmation", "pending:confirmation"]);
+    expect(entries.map((e) => e.outcome)).toEqual(["refused:confirmation", "pending:confirmation", "pending:confirmation", "pending:confirmation"]);
   });
 });
 

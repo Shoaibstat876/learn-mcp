@@ -8,7 +8,7 @@ import type { Tenant } from "../tenant";
 import { recordOrderWithEvents } from "../events/order-events";
 import { EventsNotReady } from "../events/outbox";
 import { CreateOrderInput, CreateOrderOutput, OrderExists, OrderProblem, eventsNotReady, orderDateProblem, type Created } from "./create-order";
-import { confirmOrAsk, shown } from "../security/confirmations";
+import { ApprovalPendingFields, ConfirmationArgument, confirmOrAsk, shown } from "../security/confirmations";
 
 // Step 11: a draft order built over several messages. The draft lives in the signed-in user's own
 // UserState Durable Object (org:<orgId>:user:<userId>), not in the Worker's memory and not in
@@ -112,9 +112,13 @@ export function registerDraftOrderTools(server: McpServer, tenant: Tenant, era: 
     "clear_draft",
     {
       title: "Discard my draft order",
-      description: "Throw away your draft order without recording it. Only use it when the user asks to discard the draft. The user confirms in a confirmation form (a client that can't show one is refused).",
-      inputSchema: z.object({}),
-      outputSchema: z.object({ cleared: z.boolean() }),
+      description:
+        "Throw away your draft order without recording it. Only use it when the user asks to discard the draft. The user " +
+        "confirms in a confirmation form; a client that can't show one gets a link instead: the user approves in the " +
+        "browser, then call again with the returned confirmation token. Never approve on the user's behalf.",
+      // Step 16 (issue #35): `confirmation` is only for the second call after a browser approval.
+      inputSchema: z.object({ confirmation: ConfirmationArgument }),
+      outputSchema: z.object({ cleared: z.boolean(), ...ApprovalPendingFields }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args, ctx) => {
@@ -133,11 +137,13 @@ export function registerDraftOrderTools(server: McpServer, tenant: Tenant, era: 
         summary: `Discard your draft order (${draft.lines.length} line${draft.lines.length === 1 ? "" : "s"}${draft.customer ? ` for ${shown(draft.customer)}` : ""}) without recording it.`,
         bound: { draft_ref: draft.draftRef, updated_at: draft.updatedAt },
         confirmWord: "DISCARD",
+        browserApproval: true,
+        unchanged: { cleared: false },
       });
       if (!confirmed.approved) return confirmed.result;
-      // Only the draft that was confirmed: a different one is never cleared.
-      const cleared = await userStateFor(tenant).clearDraft(draft.draftRef);
-      const text = cleared ? "Your draft order was discarded. Nothing was recorded." : "You had no draft order, so nothing changed.";
+      // Only the draft exactly as confirmed: a different one, or this one changed since, is never cleared.
+      const cleared = await userStateFor(tenant).clearDraft(draft.draftRef, draft.updatedAt);
+      const text = cleared ? "Your draft order was discarded. Nothing was recorded." : "Your draft changed or was already cleared, so nothing was discarded. Ask the user again if they still want to discard it.";
       return { content: [{ type: "text", text }], structuredContent: { cleared } };
     },
   );

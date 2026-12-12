@@ -11,8 +11,9 @@ import { withTenant, type Tenant } from "../../src/tenant";
 // Step 16: sealed confirmations (SECURITY.md, sections 6 and 6.1), checked with no database.
 //
 // The approval is the client's answer to a native yes/no form (form elicitation). A client that
-// can't show the form is refused: there is no two-call fallback, because a sealed challenge sent
-// back by the model is no evidence that the user approved.
+// can't show the form is refused, except for clear_draft, which offers the browser-approval
+// fallback (issue #35; test/offline/browser-approval.test.ts): a sealed challenge sent back by the
+// model is no evidence that the user approved, so it never approves anything on its own.
 //
 // STAND-INS, said plainly: the tenant comes from a stand-in token (no OAuth), audit entries go to
 // an in-memory sink, and Neon is never reached (Hyperdrive points at a closed local port). The
@@ -153,12 +154,13 @@ describe("the binding: company, user, tool and validated arguments", () => {
 });
 
 describe("a sealed challenge alone never authorizes a destructive write", () => {
-  it("a client without the form is refused, gets no challenge, and is told how to approve", async () => {
-    const who = tenant();
+  it("a client without the form is refused, gets no challenge, and is told how to approve (tools without the browser fallback)", async () => {
+    // clear_draft now offers the browser approval instead (issue #35); the other five tools still refuse.
+    const who = tenant("admin");
     await seedDraft(who);
-    const r = await call(who, "clear_draft", {}, { form: false });
+    const r = await call(who, "remove_member", { email: "member.one@example.com" }, { form: false });
     expect(r.body.result?.isError).toBe(true);
-    expect(textOf(r)).toMatch(/^Not confirmed: clear_draft changes data .* needs the user's approval in a confirmation form/);
+    expect(textOf(r)).toMatch(/^Not confirmed: remove_member changes data .* needs the user's approval in a confirmation form/);
     expect(textOf(r)).toMatch(/use a chat app that supports MCP confirmation forms/);
     expect(textOf(r)).not.toMatch(/v1\./); // nothing to send back
     expect(r.body.result?.requestState).toBeUndefined();
@@ -185,11 +187,14 @@ describe("a sealed challenge alone never authorizes a destructive write", () => 
     expect(await draftOf(who)).toEqual(DRAFT);
   });
 
-  it("a valid challenge plus 'yes' from a client that doesn't declare the form, or a 2025-era request, is refused", async () => {
+  it("a valid challenge plus 'yes' from a client that doesn't declare the form, or a 2025-era request, changes nothing", async () => {
     const who = tenant();
     await seedDraft(who);
     const { requestState } = await ask(who, "clear_draft", {});
-    expect(textOf(await call(who, "clear_draft", {}, { form: false, requestState, inputResponses: YES }))).toMatch(/^Not confirmed: .*confirmation form/);
+    // The form answer is ignored: such a client only gets the browser-approval link (issue #35).
+    const noForm = await call(who, "clear_draft", {}, { form: false, requestState, inputResponses: YES });
+    expect(textOf(noForm)).toMatch(/^Approval needed: /);
+    expect(noForm.body.result?.structuredContent?.cleared).toBe(false);
     const legacy = await call(who, "clear_draft", {}, { era: "legacy", requestState, inputResponses: YES });
     expect(legacy.body.result?.structuredContent?.cleared).not.toBe(true);
     expect(await draftOf(who)).toEqual(DRAFT);
@@ -332,7 +337,7 @@ describe("bulk_import_orders: approved once, before anything is recorded or queu
 });
 
 describe("the audit log records asking and refusing, never the sealed state", () => {
-  it("pending, refused (no form), refused (no), then ok", async () => {
+  it("pending, pending (no form: the browser link), refused (no), then ok", async () => {
     const entries: AuditEntry[] = [];
     const sink: AuditSink = async (_t, entry) => void entries.push(entry);
     const who = tenant();
@@ -343,7 +348,7 @@ describe("the audit log records asking and refusing, never the sealed state", ()
     const { requestState: second } = await ask(who, "clear_draft", {});
     await call(who, "clear_draft", {}, { sink, requestState: second, inputResponses: { confirm: { action: "decline" } } });
     await call(who, "clear_draft", {}, { sink, requestState, inputResponses: YES });
-    expect(entries.map((e) => e.outcome)).toEqual(["pending:confirmation", "refused:confirmation", "refused:confirmation", "ok"]);
+    expect(entries.map((e) => e.outcome)).toEqual(["pending:confirmation", "pending:confirmation", "refused:confirmation", "ok"]);
     expect(JSON.stringify(entries)).not.toContain(requestState);
   });
 });

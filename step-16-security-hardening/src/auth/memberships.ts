@@ -88,6 +88,18 @@ export async function listUserCompanies(db: D1Database, userId: string, currentO
   return companies;
 }
 
+/**
+ * Step 16: the ids of the companies a user is a member of RIGHT NOW (unknown roles excluded),
+ * for the browser approval page: it looks for an approval only in that user's own objects there.
+ */
+export async function memberOrgIdsOf(db: D1Database, userId: string): Promise<string[]> {
+  const { results } = await db
+    .prepare('SELECT "organizationId" AS org_id, "role" AS role FROM "member" WHERE "userId" = ?1 LIMIT ?2')
+    .bind(userId, MAX_MEMBERS_LISTED)
+    .all<{ org_id: string; role: string }>();
+  return results.filter((row) => toCompanyRole(row.role) !== null).map((row) => row.org_id);
+}
+
 /** One member of one company, found by email (case-insensitive), or null. */
 export async function findMemberByEmail(
   db: D1Database,

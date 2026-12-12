@@ -9,8 +9,9 @@ import {
   type ServerContext,
 } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { userStateFor } from "../state/user-state";
+import { userStateFor, type ApprovalUse } from "../state/user-state";
 import type { Tenant } from "../tenant";
+import { approvalUrl, newApprovalId } from "./approvals";
 
 // Step 16: sealed confirmations for the destructive and irreversible tools (SECURITY.md, section 6):
 // remove_member, clear_draft, approve_report, bulk_import_orders (once, before anything is queued),
@@ -24,11 +25,13 @@ import type { Tenant } from "../tenant";
 //     with a form and retries the same call with the answer and the sealed requestState. The SDK
 //     verifies the seal and expiry BEFORE the tool runs (ServerOptions.requestState.verify in
 //     src/server.ts) and refuses a tampered or expired one with -32602.
-//   Any other client: REFUSED, with no challenge (SECURITY.md, section 6.1). The README's two-call
-//     fallback would send a sealed challenge back through the MODEL, which is no evidence that the
-//     user approved: a steered model could send it straight back. So a client that can't show the
-//     form is told to use one that can, and nothing changes. This leaves the README's two-call
-//     fallback deliberately unbuilt.
+//   Any other client, for a tool that opts in (browserApproval, clear_draft so far): the two-call
+//     fallback with a browser approval (issue #35, SECURITY.md section 6.2). The first call returns
+//     a summary, a sealed token and a link; the person approves on this server's own page, signed
+//     in with Better Auth (src/security/approvals.ts); the second call sends the token back as
+//     `confirmation` and goes ahead only if that recorded approval is approved, unused and matches.
+//     The token alone approves nothing, so a steered model sending it straight back changes nothing.
+//   Any other client, for the other tools: REFUSED, with no challenge (SECURITY.md, section 6.1).
 //
 // On the way back the tool goes ahead only if the client still declares form elicitation, it sent
 // an elicitation answer "accept, yes", the seal is valid and unexpired, the company, user, tool and
@@ -52,6 +55,8 @@ export interface ConfirmationPayload {
   nonce: string;
   /** When it expires (ms), so the nonce is kept exactly as long as the seal is valid. */
   exp: number;
+  /** Step 16 (issue #35): set only on a browser-approval token: the approval it waits for. */
+  approval?: string;
 }
 
 /** The form the client shows: one yes/no question. */
@@ -176,7 +181,29 @@ export interface ConfirmRequest {
    * agreed, the confirmation no longer matches and the user is asked again.
    */
   bound?: Record<string, unknown>;
+  /**
+   * Step 16 (issue #35): offer the browser approval to a client without a confirmation form,
+   * instead of refusing it. The tool's input schema must then have an optional `confirmation`
+   * string and its output schema the ApprovalPendingFields.
+   */
+  browserApproval?: boolean;
+  /** The tool's own structured result while nothing has changed yet (e.g. { cleared: false }). */
+  unchanged?: Record<string, unknown>;
 }
+
+/** The second call's argument: the sealed token from the first call, sent back unchanged. */
+export const ConfirmationArgument = z
+  .string()
+  .max(4096)
+  .optional()
+  .describe("Only for the second call after a browser approval: the confirmation token the first call returned, unchanged. Leave out otherwise.");
+
+/** Extra output fields while a browser approval is waiting. */
+export const ApprovalPendingFields = {
+  approval_url: z.string().optional().describe("Give this link to the user to approve in the browser."),
+  confirmation: z.string().optional().describe("Send this back unchanged as confirmation, after the user has approved."),
+  approval_expires_at: z.string().optional(),
+};
 
 /**
  * Asks for a confirmation, or checks the one this call carries. Returns { approved: true } only
@@ -192,8 +219,15 @@ export async function confirmOrAsk(request: ConfirmRequest): Promise<Confirmatio
   }
   const argsHash = await argumentsHash(request.bound === undefined ? args : { ...args, $bound: request.bound });
 
-  // Only a client that can show the form can approve. Anything else is refused, with no challenge.
-  if (!canElicitForm(era, ctx)) return noApprovalFlow(tool, summary);
+  // Issue #35: the second call of the browser-approval fallback.
+  if (request.browserApproval === true && typeof args.confirmation === "string") {
+    return checkBrowserApproval(codec, args.confirmation, tenant, tool, argsHash, ctx);
+  }
+
+  // A client that can't show the form: the browser approval where the tool offers it, else refused.
+  if (!canElicitForm(era, ctx)) {
+    return request.browserApproval === true ? startBrowserApproval(codec, request, argsHash) : noApprovalFlow(tool, summary);
+  }
 
   // A retried call: the SDK has verified the seal and expiry already. The approval itself is the
   // client's elicitation answer; the sealed state only ties that answer to this exact question.
@@ -219,6 +253,8 @@ async function check(payload: ConfirmationPayload, tenant: Tenant, tool: string,
   if (payload.v !== 1 || payload.org !== tenant.orgId || payload.user !== tenant.userId) {
     return notConfirmed("that confirmation was given to someone else.");
   }
+  // A browser-approval token is approved in the browser, never by a form answer.
+  if (payload.approval !== undefined) return notConfirmed("that confirmation needs the user's approval in the browser.");
   if (payload.tool !== tool) return notConfirmed(`that confirmation was for ${payload.tool}, not ${tool}.`);
   if (payload.args !== argsHash) return notConfirmed("the details changed after the user confirmed. Ask the user again for these details.");
   if (!(await userStateFor(tenant).consumeConfirmation(payload.nonce, payload.exp))) {
@@ -260,4 +296,59 @@ async function ask(codec: RequestStateCodec<ConfirmationPayload>, request: Confi
       requestState: sealed,
     }),
   };
+}
+
+// ---- Issue #35: the browser-approval fallback ----------------------------------------------------
+
+/** "Approval needed:" is a fixed prefix the audit log reads as pending:confirmation. */
+async function startBrowserApproval(codec: RequestStateCodec<ConfirmationPayload>, request: ConfirmRequest, argsHash: string): Promise<ConfirmationOutcome> {
+  const { tenant, tool, summary, confirmWord } = request;
+  const approvalId = newApprovalId();
+  const nonce = crypto.randomUUID();
+  const exp = Date.now() + CONFIRMATION_TTL_SECONDS * 1000;
+  const payload: ConfirmationPayload = { v: 1, org: tenant.orgId, user: tenant.userId, tool, args: argsHash, nonce, exp, approval: approvalId };
+  const sealed = await codec.mint(payload);
+  const created = await userStateFor(tenant).createApproval(approvalId, { tool, args: argsHash, nonce, summary, word: confirmWord, exp });
+  if (!created) return notConfirmed("too many approvals are already waiting for this user. Finish or let them expire (5 minutes), then ask again.");
+  const url = approvalUrl(env.BETTER_AUTH_URL, approvalId);
+  const expiresAt = new Date(exp).toISOString();
+  const text =
+    `Approval needed: ${summary} Nothing has changed yet. This client can't show a confirmation form, so the user must approve in the browser: ` +
+    `give the user this link: ${url} . There they sign in as themselves, check what will happen, type ${shown(confirmWord, 254)} and approve. ` +
+    `After they say they approved, call ${tool} again with the same arguments and confirmation set to this token: ${sealed} . ` +
+    `The link and the token expire at ${expiresAt} and work once. Do not approve on the user's behalf.`;
+  return {
+    approved: false,
+    result: {
+      content: [{ type: "text", text }],
+      structuredContent: { ...(request.unchanged ?? {}), approval_url: url, confirmation: sealed, approval_expires_at: expiresAt },
+    },
+  };
+}
+
+const APPROVAL_REFUSALS: Record<Exclude<ApprovalUse, "ok">, string> = {
+  pending: "the user has not approved it in the browser yet. Ask them to open the link and approve, then call again with the same token.",
+  denied: "the user declined it in the browser.",
+  used: "that approval was already used. Each one works once.",
+  mismatch: "that token doesn't match the approval it names.",
+  not_found: "that approval doesn't exist or has expired. Ask again to get a new link.",
+};
+
+async function checkBrowserApproval(codec: RequestStateCodec<ConfirmationPayload>, token: string, tenant: Tenant, tool: string, argsHash: string, ctx: ServerContext): Promise<ConfirmationOutcome> {
+  let payload: ConfirmationPayload;
+  try {
+    payload = await codec.verify(token, ctx);
+  } catch (error) {
+    const expired = error instanceof Error && error.message === "expired";
+    return notConfirmed(expired ? "that confirmation has expired. Ask again to get a new link." : "that confirmation token is not valid.");
+  }
+  if (payload.approval === undefined) return notConfirmed("that token was not issued for a browser approval.");
+  if (payload.v !== 1 || payload.org !== tenant.orgId || payload.user !== tenant.userId) {
+    return notConfirmed("that confirmation was given to someone else.");
+  }
+  if (payload.tool !== tool) return notConfirmed(`that confirmation was for ${payload.tool}, not ${tool}.`);
+  if (payload.args !== argsHash) return notConfirmed("the details changed after the user was asked. Ask the user again for these details.");
+  const use = await userStateFor(tenant).consumeApproval(payload.approval, payload.nonce, tool, argsHash);
+  if (use !== "ok") return notConfirmed(APPROVAL_REFUSALS[use]);
+  return { approved: true };
 }

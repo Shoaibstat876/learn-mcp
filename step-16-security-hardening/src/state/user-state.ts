@@ -103,6 +103,34 @@ const READS_KEY = "reads";
 // Step 16: the confirmations already used, nonce -> when its sealed state expires (ms). Kept until
 // then, so a confirmation works exactly once and the list never grows past what is still valid.
 const CONFIRMATIONS_KEY = "confirmations";
+// Step 16: browser approvals for clients without a confirmation form (src/security/approvals.ts),
+// approval id -> what was asked and its state. Kept until they expire (five minutes).
+const APPROVALS_KEY = "approvals";
+/** At most this many of one user's browser approvals may be open at once. */
+export const MAX_OPEN_APPROVALS = 10;
+/** After this many wrong words typed in the browser, the approval is refused for good. */
+export const MAX_WRONG_WORDS = 5;
+
+/** One browser approval, in the user's own object. Holds ids and a hash, never the arguments or a secret. */
+export interface BrowserApproval {
+  tool: string;
+  /** The arguments hash the sealed token carries. */
+  args: string;
+  /** The sealed token's one-time nonce. */
+  nonce: string;
+  /** What will happen, as shown to the user. */
+  summary: string;
+  /** What the person must type. */
+  word: string;
+  /** When it expires (ms): the same moment as the sealed token. */
+  exp: number;
+  status: "pending" | "approved" | "denied" | "used";
+  wrongWords: number;
+}
+
+export type ApprovalDecision = "approved" | "denied" | "wrong_word" | "not_found" | "already_decided";
+export type ApprovalUse = "ok" | "pending" | "denied" | "used" | "mismatch" | "not_found";
+
 // Step 12: the user's imports that are not reconciled yet (src/imports/reconcile.ts).
 const WATCHES_KEY = "import-watches";
 /** At most this many of one user's imports may be waiting for reconciliation at once. */
@@ -164,6 +192,76 @@ export class UserState extends DurableObject<Env> {
   private async confirmations(now: number): Promise<Record<string, number>> {
     const all = (await this.ctx.storage.get<Record<string, number>>(CONFIRMATIONS_KEY)) ?? {};
     return Object.fromEntries(Object.entries(all).filter(([, expiresAt]) => expiresAt > now));
+  }
+
+  // ---- Step 16: browser approvals ---------------------------------------------------------------
+  // The object handles one call at a time, so "approve once" and "use once" are exact.
+
+  /** The approvals that have not expired yet. */
+  private async approvals(now: number): Promise<Record<string, BrowserApproval>> {
+    const all = (await this.ctx.storage.get<Record<string, BrowserApproval>>(APPROVALS_KEY)) ?? {};
+    return Object.fromEntries(Object.entries(all).filter(([, a]) => a.exp > now));
+  }
+
+  private async putApprovals(approvals: Record<string, BrowserApproval>): Promise<void> {
+    if (Object.keys(approvals).length === 0) await this.ctx.storage.delete(APPROVALS_KEY);
+    else await this.ctx.storage.put(APPROVALS_KEY, approvals);
+  }
+
+  /** Records a new pending approval. False when the user already has MAX_OPEN_APPROVALS open. */
+  async createApproval(id: string, approval: Omit<BrowserApproval, "status" | "wrongWords">): Promise<boolean> {
+    const approvals = await this.approvals(Date.now());
+    const open = Object.values(approvals).filter((a) => a.status === "pending" || a.status === "approved").length;
+    if (open >= MAX_OPEN_APPROVALS || Object.hasOwn(approvals, id)) return false;
+    approvals[id] = { ...approval, status: "pending", wrongWords: 0 };
+    await this.putApprovals(approvals);
+    await this.ensureAlarm();
+    return true;
+  }
+
+  /** What the approval page shows, or null when there is no such live approval in this object. */
+  async approvalView(id: string): Promise<Pick<BrowserApproval, "tool" | "summary" | "word" | "exp" | "status"> | null> {
+    const a = (await this.approvals(Date.now()))[id];
+    return a === undefined ? null : { tool: a.tool, summary: a.summary, word: a.word, exp: a.exp, status: a.status };
+  }
+
+  /** The person's decision in the browser. Only a pending approval can change, and only once. */
+  async decideApproval(id: string, decision: "approve" | "deny", typed: string): Promise<ApprovalDecision> {
+    // The same rule as typedMatches() in src/security/confirmations.ts: case and surrounding spaces ignored.
+    const matches = (text: string, word: string) => text.trim().toLowerCase() === word.trim().toLowerCase();
+    const approvals = await this.approvals(Date.now());
+    const a = approvals[id];
+    if (a === undefined) return "not_found";
+    if (a.status !== "pending") return "already_decided";
+    if (decision === "deny") {
+      a.status = "denied";
+    } else if (!matches(typed, a.word)) {
+      a.wrongWords += 1;
+      if (a.wrongWords >= MAX_WRONG_WORDS) a.status = "denied";
+      await this.putApprovals(approvals);
+      return a.status === "denied" ? "denied" : "wrong_word";
+    } else {
+      a.status = "approved";
+    }
+    await this.putApprovals(approvals);
+    return a.status === "approved" ? "approved" : "denied";
+  }
+
+  /**
+   * The second tool call: goes ahead ("ok") only for an approved, unused approval whose tool,
+   * arguments and nonce all match the sealed token, and marks it used in the same step.
+   */
+  async consumeApproval(id: string, nonce: string, tool: string, args: string): Promise<ApprovalUse> {
+    const approvals = await this.approvals(Date.now());
+    const a = approvals[id];
+    if (a === undefined) return "not_found";
+    if (a.nonce !== nonce || a.tool !== tool || a.args !== args) return "mismatch";
+    if (a.status === "used") return "used";
+    if (a.status === "denied") return "denied";
+    if (a.status === "pending") return "pending";
+    a.status = "used";
+    await this.putApprovals(approvals);
+    return "ok";
   }
 
   /** Step 16: takes one read slot if the user is under READ_LIMIT. Called before every read operation. */
@@ -339,11 +437,16 @@ export class UserState extends DurableObject<Env> {
     return left.length;
   }
 
-  /** Removes the draft. With `onlyRef`, only if it is still that draft. */
-  async clearDraft(onlyRef?: string): Promise<boolean> {
+  /**
+   * Removes the draft. With `onlyRef`, only if it is still that draft; with `onlyUpdatedAt`
+   * (step 16), only if it hasn't changed since the user confirmed, so a line added in between is
+   * never discarded with it.
+   */
+  async clearDraft(onlyRef?: string, onlyUpdatedAt?: number): Promise<boolean> {
     const draft = await this.viewDraft();
     if (draft === null) return false;
     if (onlyRef !== undefined && draft.draftRef !== onlyRef) return false;
+    if (onlyUpdatedAt !== undefined && draft.updatedAt !== onlyUpdatedAt) return false;
     await this.ctx.storage.delete(DRAFT_KEY);
     return true;
   }
@@ -435,8 +538,10 @@ export class UserState extends DurableObject<Env> {
     const used = await this.confirmations(now);
     if (Object.keys(used).length === 0) await this.ctx.storage.delete(CONFIRMATIONS_KEY);
     else await this.ctx.storage.put(CONFIRMATIONS_KEY, used);
+    const approvals = await this.approvals(now);
+    await this.putApprovals(approvals);
 
-    if ((await this.viewDraft()) === null && log.length === 0 && reads.length === 0 && Object.keys(used).length === 0 && Object.keys(watches).length === 0 && Object.keys(eventWatches).length === 0 && isIdle(events)) {
+    if ((await this.viewDraft()) === null && log.length === 0 && reads.length === 0 && Object.keys(used).length === 0 && Object.keys(approvals).length === 0 && Object.keys(watches).length === 0 && Object.keys(eventWatches).length === 0 && isIdle(events)) {
       await this.ctx.storage.deleteAll();
       return;
     }
@@ -459,6 +564,8 @@ export class UserState extends DurableObject<Env> {
     if (reads.length > 0) times.push(Math.max(...reads) + READ_WINDOW_MS);
     const used = Object.values((await this.ctx.storage.get<Record<string, number>>(CONFIRMATIONS_KEY)) ?? {});
     if (used.length > 0) times.push(Math.min(...used));
+    const approvalTimes = Object.values((await this.ctx.storage.get<Record<string, BrowserApproval>>(APPROVALS_KEY)) ?? {}).map((a) => a.exp);
+    if (approvalTimes.length > 0) times.push(Math.min(...approvalTimes));
     for (const watch of Object.values(await this.watches())) times.push(watch.dueAt);
     // Step 15: the next event check, and the next inbox or subscription expiry.
     for (const watch of Object.values(await this.eventWatches())) times.push(watch.dueAt);

@@ -8,6 +8,7 @@
 // so nothing a user or an app supplies is ever parsed as HTML. The script and styles are
 // separate files, which lets the Content-Security-Policy forbid inline script entirely.
 
+import { APPROVE_PAGE } from "../security/approvals";
 import { PAGES } from "./config";
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -89,6 +90,32 @@ const ACCEPT_INVITATION = shell(
 <p><button id="accept" type="button" hidden>Accept the invitation</button></p>
 <p id="done" hidden></p>
 <p class="note">Only a verified email address that matches the invitation can accept it. This server sends no email.</p>`,
+);
+
+// Step 16 (issue #35): the browser approval for a client that can't show a confirmation form.
+// The summary and the word are filled in with textContent from /api/approvals/<id>, which answers
+// only the signed-in user the approval belongs to.
+const APPROVE = shell(
+  "approve",
+  "Approve an action",
+  `<form id="signin" hidden>
+  <p>Sign in as the user who asked your AI app for this action.</p>
+  <label>Email <input id="email" name="email" type="email" autocomplete="email" required maxlength="254"></label>
+  <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128"></label>
+  <button id="signin-submit" type="submit">Sign in</button>
+</form>
+<section id="approval" hidden>
+  <p>Your AI app asked to do this for you:</p>
+  <p><strong id="summary"></strong></p>
+  <p class="note">Tool: <span id="tool"></span>. Expires: <span id="expires"></span>.</p>
+  <form id="decide">
+    <label>Type <strong id="word"></strong> to approve <input id="typed" name="typed" autocomplete="off" maxlength="300"></label>
+    <button id="approve-button" type="submit">Approve</button>
+    <button id="deny-button" type="button" class="secondary">Decline</button>
+  </form>
+</section>
+<p id="done" hidden></p>
+<p class="note">Approve only what you asked for. Nothing changes until you approve here and your AI app calls again.</p>`,
 );
 
 const STYLES = `body{font-family:system-ui,sans-serif;background:#f6f7f9;color:#1d2330;margin:0}
@@ -231,6 +258,60 @@ const SCRIPT = `"use strict";
     });
   }
 
+  if (page === "approve") {
+    var approvalId = new URLSearchParams(location.search).get("id") || "";
+    var signinForm = document.getElementById("signin");
+    var approvalBox = document.getElementById("approval");
+    var doneBox = document.getElementById("done");
+    async function approvalApi(body) {
+      var init = { method: body === undefined ? "GET" : "POST", credentials: "same-origin", headers: { Accept: "application/json" } };
+      if (body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = JSON.stringify(body); }
+      var response = await fetch("/api/approvals/" + encodeURIComponent(approvalId), init);
+      var data = null;
+      try { data = await response.json(); } catch (e) { data = null; }
+      return { status: response.status, data: data || {} };
+    }
+    function finish(message) {
+      approvalBox.hidden = true; signinForm.hidden = true;
+      doneBox.textContent = message; doneBox.hidden = false;
+    }
+    async function load() {
+      var r = await approvalApi();
+      if (r.status === 401) { signinForm.hidden = false; approvalBox.hidden = true; return; }
+      if (r.status !== 200) { signinForm.hidden = true; showError(r.data.message || "This approval can't be shown."); return; }
+      signinForm.hidden = true;
+      if (r.data.status !== "pending") { finish("This approval was already decided."); return; }
+      document.getElementById("summary").textContent = r.data.summary;
+      document.getElementById("tool").textContent = r.data.tool;
+      document.getElementById("expires").textContent = r.data.expires_at;
+      document.getElementById("word").textContent = r.data.word;
+      approvalBox.hidden = false;
+    }
+    async function decide(decision, button) {
+      await guarded(button, async function () {
+        var r = await approvalApi({ decision: decision, typed: document.getElementById("typed").value });
+        if (r.status === 200) { finish(r.data.message); return; }
+        throw new Error(r.data.message || "Something went wrong (" + r.status + ").");
+      });
+    }
+    if (!/^[0-9a-f]{32}$/.test(approvalId)) showError("This link has no approval id. Ask your AI app for a new link.");
+    else load().catch(function (e) { showError(e.message); });
+    signinForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      guarded(document.getElementById("signin-submit"), async function () {
+        await api("/sign-in/email", { email: document.getElementById("email").value.trim(), password: document.getElementById("password").value });
+        await load();
+      });
+    });
+    document.getElementById("decide").addEventListener("submit", function (event) {
+      event.preventDefault();
+      decide("approve", document.getElementById("approve-button"));
+    });
+    document.getElementById("deny-button").addEventListener("click", function () {
+      decide("deny", document.getElementById("deny-button"));
+    });
+  }
+
   if (page === "consent") {
     var params = new URLSearchParams(location.search);
     var clientId = params.get("client_id") || "(unknown app)";
@@ -269,6 +350,8 @@ export function servePage(pathname: string): Response | null {
       return html(CONSENT);
     case PAGES.acceptInvitation:
       return html(ACCEPT_INVITATION);
+    case APPROVE_PAGE:
+      return html(APPROVE);
     case "/auth-pages.js":
       return new Response(SCRIPT, {
         headers: { ...SECURITY_HEADERS, "Content-Type": "text/javascript; charset=utf-8" },

@@ -1,6 +1,10 @@
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "agents/mcp/server";
+import { env as workerEnv } from "cloudflare:workers";
 import { auth, memberships } from "./auth";
+import { memberOrgIdsOf } from "./auth/memberships";
+import { APPROVALS_API, handleApprovalApi, type ApprovalDeps } from "./security/approvals";
+import { userStateFor } from "./state/user-state";
 import { CHALLENGE_SCOPES, effectiveScopes, parseScopeClaim } from "./auth/scopes";
 import { servePage } from "./auth/pages";
 import { neonPlacements } from "./db/tenant-db";
@@ -21,6 +25,17 @@ export { SalesReportWorkflow } from "./reports/workflow";
 // Step 12: what the queue consumers read the company's placement and the user's current role
 // from: the same lookups /mcp uses for every request (Neon's tenants table, D1's member table).
 const consumerDeps: ConsumerDeps = { memberships, placements: neonPlacements };
+
+// Step 16 (issue #35): the browser approval API, with the real Better Auth session and D1 lookups.
+const approvalDeps: ApprovalDeps = {
+  origin: workerEnv.BETTER_AUTH_URL,
+  async sessionUserId(headers) {
+    const session = await auth.api.getSession({ headers });
+    return session?.user?.id ?? null;
+  },
+  memberOrgIds: (userId) => memberOrgIdsOf(workerEnv.DB, userId),
+  stateFor: (owner) => userStateFor(owner),
+};
 
 // Built once, when the Worker starts. The handler holds no request data:
 // for every request it calls createServer() to build a fresh McpServer for that caller,
@@ -110,7 +125,10 @@ export default {
       return auth.handler(request);
     }
 
-    // The sign-in, choose-a-company and consent pages.
+    // Step 16 (issue #35): the browser approval API (the page itself is served below).
+    if (pathname.startsWith(APPROVALS_API)) return handleApprovalApi(request, approvalDeps);
+
+    // The sign-in, choose-a-company, consent and approval pages.
     const page = servePage(pathname);
     if (page !== null) return page;
 
