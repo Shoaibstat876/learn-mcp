@@ -2,7 +2,7 @@
 
 Prepared 12 December 2026 from commit `25c47f6`; updated the same day for commit `d3dfa35` (the browser-approval fallback on all six confirmed tools). **Nothing here has been run.** No resource is created, no secret set and nothing deployed by writing this file. Each item says who runs it: **Claude** (you approve each command) or **you** (anything that holds a secret value). Steps 00–15 and their Workers, branches, databases, queues and Hyperdrive configs are never touched: every name below ends in `step-16`.
 
-**The two-call fallback (README step 4, submission checklist; `SECURITY.md` sections 6.1 and 6.2):** built for all six confirmed tools as a **browser approval**. A client that doesn't declare form elicitation gets "Approval needed:" with a link to this Worker's `/approve` page and a sealed token; the person signs in there with Better Auth, types the word and approves; the client then calls again with the token. A client that declares the form still gets the native typed confirmation. **Whether this meets the README is pending the organizer (issue #35)**, and it has not been tried in a live client. Tested offline and on `step-16-test`; still pending there: the native `add_policy_document` and `remove_member` Neon tests, the import's queue and consumer after approval, and a full Neon run. Only `clear_draft` has been checked in Chrome (local Worker). The evidence below records what really happens rather than what is expected.
+**The two-call fallback (README step 4, submission checklist; `SECURITY.md` sections 6.1 and 6.2):** built for all six confirmed tools as a **browser approval**. A client that doesn't declare form elicitation gets "Approval needed:" with a link to this Worker's `/approve` page and a sealed token; the person signs in there with Better Auth, types the word and approves; the client then calls again with the token. A client that declares the form still gets the native typed confirmation. **Whether this meets the README is pending the organizer (issue #35)**, and it has not been tried in a live client. Tested offline and on `step-16-test`; still pending there: the `remove_member` browser path (offline only), the import's queue and consumer after approval, and a full Neon run. Only `clear_draft` has been checked in Chrome (local Worker). The evidence below records what really happens rather than what is expected.
 
 ## 0. Before anything is created
 
@@ -88,7 +88,7 @@ The wrong-token case can be shown from a terminal (`curl` returning 401) if a cl
 ## Still open after deploy
 
 1. **Two-call fallback** (README requirement): built as a browser approval for all six tools; **organizer acceptance pending** (issue #35). Live Claude and ChatGPT checks of it, and Chrome checks for the five tools other than `clear_draft`, are pending.
-2. The native-form `add_policy_document` and `remove_member` Neon tests, not yet passing with their updated replay assertions (connection failures, `SECURITY.md` 6.2); the `remove_member` browser path is tested offline only.
+2. The `remove_member` browser path on Neon (tested offline only). The native-form `add_policy_document` and `remove_member` Neon tests passed in a bounded rerun; `remove_member` took 59.2 s of its 60 s limit, so it may time out on a slow link (`SECURITY.md` 6.2).
 3. `bulk_import_orders` after approval: the queue and the consumer, not yet tested through the browser path.
 4. A single uninterrupted full Neon run (our own goal, not a README requirement).
 5. Scope-at-consent and refresh tests (`SECURITY.md` 4.3).
