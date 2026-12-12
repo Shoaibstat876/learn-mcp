@@ -18,9 +18,16 @@ beforeAll(async () => {
 type DraftView = { exists: boolean; draft_ref: string | null; customer: string | null; lines: { product: string; quantity: number }[] };
 const structured = <T>(r: Awaited<ReturnType<typeof callTool>>) => r.body.result?.structuredContent as unknown as T;
 
+// Step 16: clear_draft now needs the person's typed confirmation (test/offline/confirmations.test.ts
+// covers it). Between tests the draft is reset in the user's own UserState instead: set-up, not the
+// tool under test, and it takes no write-limit slot.
+async function resetDraft(who: { orgId: string; userId: string }): Promise<void> {
+  await userStateFor(who).clearDraft();
+}
+
 describe("a draft order built over several calls", () => {
   it("adds lines, shows them, records the order once and clears the draft only after it is saved", async () => {
-    await callTool("clear_draft", {});
+    await resetDraft(await defaultUser());
     await callTool("add_to_draft", { product: "Black Tea 1kg", quantity: 2 });
     await callTool("add_to_draft", { product: "Matcha Powder 100g", quantity: 1, customer: "Harbor Mart" });
     await callTool("add_to_draft", { product: "black tea 1kg", quantity: 1 });
@@ -47,22 +54,22 @@ describe("a draft order built over several calls", () => {
   });
 
   it("keeps the draft, unchanged, when the order can't be recorded", async () => {
-    await callTool("clear_draft", {});
+    await resetDraft(await defaultUser());
     await callTool("add_to_draft", { product: "Unicorn Milk", quantity: 1, customer: "Harbor Mart" });
     const submitted = await callTool("submit_draft", {});
     expect(submitted.body.result?.isError).toBe(true);
     expect(submitted.body.result?.content[0]?.text).toContain("No product named");
     expect(structured<DraftView>(await callTool("view_draft", {})).lines).toEqual([{ product: "Unicorn Milk", quantity: 1 }]);
-    await callTool("clear_draft", {});
+    await resetDraft(await defaultUser());
   });
 
   it("asks for a customer before submitting", async () => {
-    await callTool("clear_draft", {});
+    await resetDraft(await defaultUser());
     await callTool("add_to_draft", { product: "Black Tea 1kg", quantity: 1 });
     const submitted = await callTool("submit_draft", {});
     expect(submitted.body.result?.isError).toBe(true);
     expect(submitted.body.result?.content[0]?.text).toContain("no customer");
-    await callTool("clear_draft", {});
+    await resetDraft(await defaultUser());
   });
 });
 
@@ -75,7 +82,7 @@ describe("adding to a draft while it is being submitted", () => {
     useToken(user.accessToken);
     try {
       for (let round = 0; round < 3; round++) {
-        await callTool("clear_draft", {});
+        await resetDraft(user);
         await callTool("add_to_draft", { product: "Black Tea 1kg", quantity: 2, customer: "Harbor Mart" });
         // The submit and two more additions race; any interleaving is allowed, losing a line is not.
         const [submitted] = await Promise.all([
@@ -90,7 +97,7 @@ describe("adding to a draft while it is being submitted", () => {
           [...recorded, ...left].filter((l) => l.product.toLowerCase() === product.toLowerCase()).reduce((sum, l) => sum + l.quantity, 0);
         expect({ round, tea: total("Black Tea 1kg"), matcha: total("Matcha Powder 100g") }).toEqual({ round, tea: 3, matcha: 1 });
       }
-      await callTool("clear_draft", {});
+      await resetDraft(user);
     } finally {
       useToken(undefined);
     }
@@ -99,7 +106,7 @@ describe("adding to a draft while it is being submitted", () => {
 
 describe("submitting the same draft more than once", () => {
   it("records exactly one order when submit_draft is called several times at once, then again", async () => {
-    await callTool("clear_draft", {});
+    await resetDraft(await defaultUser());
     await callTool("add_to_draft", { product: "Black Tea 1kg", quantity: 1, customer: "Harbor Mart" });
     const ref = structured<DraftView>(await callTool("view_draft", {})).draft_ref;
     const results = await Promise.all([1, 2, 3].map(() => callTool("submit_draft", {})));
@@ -127,6 +134,17 @@ describe("submitting the same draft more than once", () => {
 // (fast, no database), then every write tool is called over /mcp.
 const LIMIT_TEST_TIMEOUT = 180_000;
 
+/** Fills the user's write window until a slot is refused and won't free up for at least 15 s. */
+async function keepWindowFull(user: Parameters<typeof userStateFor>[0]): Promise<void> {
+  for (;;) {
+    const slot = await userStateFor(user).takeWriteSlot();
+    if (slot.allowed) continue;
+    if (slot.retryAfterSeconds > 15) return;
+    // The oldest slots are about to leave: wait for them, then refill with fresh ones.
+    await new Promise((resolve) => setTimeout(resolve, slot.retryAfterSeconds * 1000 + 500));
+  }
+}
+
 describe("the per-user write limit over /mcp", () => {
   it("is enforced by all ten write tools, before they do anything, while read tools still answer", { timeout: LIMIT_TEST_TIMEOUT }, async () => {
     const user = await connectNewUser(await registerClient());
@@ -153,6 +171,13 @@ describe("the per-user write limit over /mcp", () => {
         ["generate_sales_report", { year: 2026 }],
       ];
       for (const [name, args] of writes) {
+        // The slots taken above all leave the window 60 s after they were taken, and on a slow link
+        // a dozen refused calls (each still resolves the tenant and writes its audit row) take
+        // longer than that. So before each call, fill the window again in the user's own object
+        // until it refuses with at least 15 s before a slot frees: the limit then stays full for
+        // the whole call (a few seconds), however long the earlier ones took. The limit and window
+        // themselves are unchanged.
+        await keepWindowFull(user);
         const result = (await callTool(name, args)).body.result;
         expect({ name, isError: result?.isError, text: result?.content[0]?.text?.slice(0, 20) }).toEqual({ name, isError: true, text: "Rate limit reached: " });
       }

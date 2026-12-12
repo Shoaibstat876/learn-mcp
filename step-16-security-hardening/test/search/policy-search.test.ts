@@ -14,7 +14,8 @@ import { testEmbed } from "../../src/search/test-embedder";
 import { toPgVector } from "../../src/search/vectors";
 import type { Tenant } from "../../src/tenant";
 import { connectNewUser, registerClient, type SignedInUser } from "../auth-helpers";
-import { callTool, useToken, type McpResponse, type ToolResult } from "../mcp";
+import { callTool, confirmTool, useToken, type McpResponse, type ToolResult } from "../mcp";
+// Step 16: approving, replacing, overwriting, importing and removing now need the typed word (confirmTool).
 import { seedCompany, seedDedicatedCompany, withRawConnector, withWriteClient, type TestDatabase } from "../sales-helpers";
 
 // Search by meaning against real Postgres (step 08): the step-16-test branch, both tenant
@@ -302,7 +303,8 @@ describe("add_policy_document (admins only)", () => {
 
   it("adding it again replaces the previous version in one go: old rules gone, version 2", async () => {
     const v2 = "# Delivery rules\n\n1. Orders placed before 3 pm ship the same working day.\n";
-    const response = await as(shared, () => callTool("add_policy_document", { document_id: "delivery-rules", title: "Delivery rules", text: v2 }));
+    const response = await as(shared, () => confirmTool("add_policy_document", { document_id: "delivery-rules", title: "Delivery rules", text: v2 }, "delivery-rules"));
+    expect(response.asked).toBe(true);
     expect(response.body.result?.structuredContent).toMatchObject({ version: 2, passages: 1, replaced: true });
     const lines = await withWriteClient(async (c) =>
       (await c.query<{ content: string }>("SELECT content FROM public.policy_passages WHERE org_id = $1 AND document_id = 'delivery-rules' ORDER BY line", [shared.orgId])).rows.map((r) => r.content),
@@ -313,7 +315,7 @@ describe("add_policy_document (admins only)", () => {
   });
 
   it("the dedicated company's admin adds to its own database only", async () => {
-    await as(dedicated, () => callTool("add_policy_document", { document_id: "delivery-rules", title: "Summit delivery", text: "1. Summit delivers on Saturdays only.\n" }));
+    await as(dedicated, () => confirmTool("add_policy_document", { document_id: "delivery-rules", title: "Summit delivery", text: "1. Summit delivers on Saturdays only.\n" }, "delivery-rules"));
     const own = await withWriteClient(async (c) => Number((await c.query<{ n: string }>("SELECT count(*) AS n FROM public.policy_passages WHERE org_id = $1 AND document_id = 'delivery-rules'", [dedicated.orgId])).rows[0]?.n), "enterprise");
     const sharedDb = await withWriteClient(async (c) => Number((await c.query<{ n: string }>("SELECT count(*) AS n FROM public.policy_passages WHERE org_id = $1", [dedicated.orgId])).rows[0]?.n));
     expect({ own, sharedDb }).toEqual({ own: 1, sharedDb: 0 });

@@ -75,7 +75,10 @@ describe("the /mcp endpoint requires a valid token", () => {
 });
 
 describe("sales data is per company (real Postgres, step-16-test branch)", () => {
-  it("a company with no sales sees none of another company's sales, in any tool", async () => {
+  // Two sign-ups, one seed and eight tool calls, each a fresh connection to Neon plus (from step 16)
+  // an audit write: 74 s measured on 12 December 2026 from a machine far from US East 2, so the
+  // 60 s default is too short. 150 s is about twice that; every assertion is unchanged.
+  it("a company with no sales sees none of another company's sales, in any tool", { timeout: 150_000 }, async () => {
     const alice = await connectNewUser(clientId);
     const bob = await connectNewUser(clientId);
     expect(bob.orgId).not.toBe(alice.orgId);

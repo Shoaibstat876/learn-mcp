@@ -17,7 +17,7 @@ import { tenantDatabases, verifyBranch, type TenantDatabase } from "../scripts/t
 const OURS = new Set([
   "public.categories", "public.customers", "public.products", "public.orders", "public.order_items",
   "public.tenants", "public.company_settings", "public.policy_documents", "public.policy_passages", "public.company_playbooks",
-  "public.imports", "public.import_rows", "public.reports", "public.event_outbox", "public.schema_migrations", "staging.flat_sales", "staging.sales_lines_1nf", "staging.orders_2nf",
+  "public.imports", "public.import_rows", "public.reports", "public.event_outbox", "public.audit_log", "public.schema_migrations", "staging.flat_sales", "staging.sales_lines_1nf", "staging.orders_2nf",
   "staging.products_2nf", "staging.order_lines_2nf",
 ]);
 
@@ -46,7 +46,7 @@ export default async function setup(): Promise<void> {
       }
       await client.query("DROP SCHEMA IF EXISTS staging CASCADE");
       await client.query(
-        "DROP TABLE IF EXISTS public.event_outbox, public.reports, public.import_rows, public.imports, public.company_playbooks, public.policy_passages, public.policy_documents, public.company_settings, public.tenants, public.order_items, public.orders, public.products, public.customers, public.categories, public.schema_migrations",
+        "DROP TABLE IF EXISTS public.audit_log, public.event_outbox, public.reports, public.import_rows, public.imports, public.company_playbooks, public.policy_passages, public.policy_documents, public.company_settings, public.tenants, public.order_items, public.orders, public.products, public.customers, public.categories, public.schema_migrations",
       );
     });
   }

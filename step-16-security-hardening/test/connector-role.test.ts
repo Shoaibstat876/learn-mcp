@@ -28,14 +28,14 @@ describe("the connector role", () => {
     await expect(withRawConnector((c) => c.query("CREATE TABLE public.sneaky (id int)"))).rejects.toMatchObject({ code: "42501" });
   });
 
-  it("reads every business table, inserts only orders, order_items, company_settings, company_playbooks, the policy tables, the import tables and reports, deletes only passages, and has no table-wide UPDATE", async () => {
+  it("reads every business table, inserts only orders, order_items, company_settings, company_playbooks, the policy tables, the import tables, reports, the event outbox and the audit log, deletes only passages, and has no table-wide UPDATE", async () => {
     for (const table of BUSINESS_TABLES) {
       const [p] = await ownerQuery(
         `SELECT has_table_privilege('app_connector', $1, 'SELECT') AS s, has_table_privilege('app_connector', $1, 'INSERT') AS i,
                 has_table_privilege('app_connector', $1, 'UPDATE') AS u, has_table_privilege('app_connector', $1, 'DELETE') AS d`,
         [table],
       );
-      const inserts = ["public.orders", "public.order_items", "public.company_settings", "public.company_playbooks", "public.policy_documents", "public.policy_passages", "public.imports", "public.import_rows", "public.reports", "public.event_outbox"];
+      const inserts = ["public.orders", "public.order_items", "public.company_settings", "public.company_playbooks", "public.policy_documents", "public.policy_passages", "public.imports", "public.import_rows", "public.reports", "public.event_outbox", "public.audit_log"];
       // Step 08: add_policy_document replaces a document's passages, so passages alone may be deleted.
       expect({ table, ...p }).toEqual({ table, s: true, i: inserts.includes(table), u: false, d: table === "public.policy_passages" });
     }

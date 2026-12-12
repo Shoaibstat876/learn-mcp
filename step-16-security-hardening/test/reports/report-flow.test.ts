@@ -19,7 +19,8 @@ import {
 } from "../../src/reports/workflow";
 import type { Tenant } from "../../src/tenant";
 import { connectNewUser, registerClient, type SignedInUser } from "../auth-helpers";
-import { callTool, useToken } from "../mcp";
+import { callTool, callToolWithForm, confirmTool, useToken } from "../mcp";
+// Step 16: approving, replacing, overwriting, importing and removing now need the typed word (confirmTool).
 import { seedCompany, withOwnerRollback, withWriteClient } from "../sales-helpers";
 
 // Step 13: the generate_sales_report Workflow end to end, against real Postgres (the step-16-test
@@ -146,7 +147,8 @@ describe("a sales report run, start to publish, through the tools", () => {
     expect({ orders: waiting.summary.orders, units: waiting.summary.units, revenue: waiting.summary.revenue }).toEqual(truth);
     expect(waiting.summary.by_month).toHaveLength(12);
 
-    const approved = await callTool("approve_report", { run_id: runId });
+    const approved = await confirmTool("approve_report", { run_id: runId }, "PUBLISH");
+    expect(approved.asked).toBe(true);
     expect(structured<{ approval_sent: boolean }>(approved).approval_sent).toBe(true);
     const row = await waitForRow(user.orgId, runId, finished);
     expect({ status: row.status, approved_by: row.approved_by, reason: row.reason }).toEqual({ status: "published", approved_by: user.userId, reason: null });
@@ -154,7 +156,9 @@ describe("a sales report run, start to publish, through the tools", () => {
     const done = structured<{ status: string; finished: boolean; summary: ReportSummary | null }>(await callTool("get_report_status", {}));
     expect({ status: done.status, finished: done.finished, orders: done.summary?.orders }).toEqual({ status: "published", finished: true, orders: truth.orders });
     // A second approval changes nothing.
-    expect((await callTool("approve_report", { run_id: runId })).body.result?.isError).toBe(true);
+    // (Refused as already published, before any question: confirming again can't publish twice.)
+    const again = await confirmTool("approve_report", { run_id: runId }, "PUBLISH");
+    expect({ asked: again.asked, isError: again.body.result?.isError }).toEqual({ asked: false, isError: true });
   });
 });
 
@@ -239,7 +243,7 @@ describe("authority at run time: re-checked right before publishing", () => {
     await withWriteClient(async (c) => {
       await c.query("SELECT 1 FROM public.reports WHERE org_id = $1 AND run_id = $2 FOR UPDATE", [owner.orgId, runId]);
       useToken(approverToken);
-      const approved = await callTool("approve_report", { run_id: runId });
+      const approved = await confirmTool("approve_report", { run_id: runId }, "PUBLISH");
       // The approver passed approve_report's own admin check: the approval really was sent.
       expect(structured<{ approval_sent: boolean }>(approved).approval_sent).toBe(true);
       await change();
@@ -269,6 +273,49 @@ describe("authority at run time: re-checked right before publishing", () => {
 
     const row = await waitForRow(owner.user.orgId, runId, finished);
     expect({ status: row.status, reason: row.reason, approved_by: row.approved_by }).toEqual({ status: "refused", reason: STARTER_GONE_REASON, approved_by: null });
+  });
+});
+
+describe("Step 16: approve_report is sent only after the admin types PUBLISH (SECURITY.md, section 6)", () => {
+  it("a declined, mistyped, other admin's or reused approval sends nothing; only the typed word publishes", { timeout: TEST_TIMEOUT }, async () => {
+    const owner = await newCompany();
+    const otherAdmin = await newColleague(owner.user.orgId, "admin");
+    const started = await startReport(owner.tenant, YEAR, workflow());
+    await waitForRow(owner.user.orgId, started.run_id, ready);
+    const args = { run_id: started.run_id };
+    const stillWaiting = async () => {
+      expect((await rowOf(owner.user.orgId, started.run_id))?.status).toBe("awaiting_approval");
+      expect(PAUSED).toContain((await (await env.SALES_REPORTS.get(started.run_id)).status()).status);
+    };
+    const ask = async () => {
+      const asked = await callToolWithForm("approve_report", args);
+      expect(asked.body.result?.resultType).toBe("input_required");
+      return asked.body.result?.requestState as string;
+    };
+    const text = (r: Awaited<ReturnType<typeof callToolWithForm>>) => r.body.result?.content?.[0]?.text ?? "";
+
+    useToken(owner.user.accessToken);
+    // A client without the form is refused outright: nothing is asked or sent.
+    expect((await callTool("approve_report", args)).body.result?.content[0]?.text).toMatch(/^Not confirmed:/);
+    await stillWaiting();
+    // Declined, then mistyped.
+    expect(text(await callToolWithForm("approve_report", args, { requestState: await ask(), form: { action: "decline" } }))).toContain("you cancelled");
+    expect(text(await callToolWithForm("approve_report", args, { requestState: await ask(), form: { action: "accept", typed: "publish it" } }))).toContain("did not match");
+    await stillWaiting();
+    // The owner's question, answered by another admin of the same company.
+    const ownersState = await ask();
+    useToken(otherAdmin.user.accessToken);
+    expect(text(await callToolWithForm("approve_report", args, { requestState: ownersState, form: { action: "accept", typed: "PUBLISH" } }))).toContain("given to someone else");
+    await stillWaiting();
+    // The owner types PUBLISH: the approval is sent and the run publishes, approved by the owner.
+    useToken(owner.user.accessToken);
+    const approved = await callToolWithForm("approve_report", args, { requestState: ownersState, form: { action: "accept", typed: "PUBLISH" } });
+    expect(structured<{ approval_sent: boolean }>(approved).approval_sent).toBe(true);
+    // The same answer again is refused before anything is sent: as already used (single use) or, if
+    // the run has published by then, as already published. Either way nothing is sent twice.
+    expect(text(await callToolWithForm("approve_report", args, { requestState: ownersState, form: { action: "accept", typed: "PUBLISH" } }))).toMatch(/already used|already published/);
+    const row = await waitForRow(owner.user.orgId, started.run_id, finished);
+    expect({ status: row.status, approved_by: row.approved_by }).toEqual({ status: "published", approved_by: owner.user.userId });
   });
 });
 

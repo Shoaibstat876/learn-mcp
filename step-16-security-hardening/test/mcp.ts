@@ -71,6 +71,8 @@ export interface RequestOptions {
   tasks?: boolean;
   /** Step 15: declare the MCP Events extension. */
   events?: boolean;
+  /** Step 16: declare form elicitation, so the server may ask for a typed confirmation. */
+  form?: boolean;
 }
 
 const TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
@@ -124,6 +126,7 @@ async function post(id: number, method: string, params: Record<string, unknown>,
           "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
           "io.modelcontextprotocol/clientInfo": { name: "learn-mcp-step-16-tests", version: "0.1.0" },
           "io.modelcontextprotocol/clientCapabilities": {
+            ...(options.form === true ? { elicitation: { form: {} } } : {}),
             ...(options.tasks === true || options.events === true
               ? { extensions: { ...(options.tasks === true ? { [TASKS_EXTENSION]: {} } : {}), ...(options.events === true ? { [EVENTS_EXTENSION]: {} } : {}) } }
               : {}),
@@ -200,6 +203,48 @@ export async function openListenStream(notifications: Record<string, unknown>): 
 
 export function callTool(name: string, args: Record<string, unknown>): Promise<McpResponse<ToolResult>> {
   return mcpRequest<ToolResult>("tools/call", { name, arguments: args });
+}
+
+// ---- Step 16: confirmations (SECURITY.md, section 6) -------------------------------------------
+
+/** A tool result, or the server's question (input_required) with its sealed state. */
+export interface ConfirmableResult extends ToolResult {
+  resultType?: string;
+  requestState?: string;
+  inputRequests?: Record<string, { method?: string; params?: { message?: string } }>;
+}
+
+/** What the person did in the confirmation form. */
+export type FormAnswer = { action: "accept"; typed: string } | { action: "decline" | "cancel" };
+
+/** One tools/call from a client that can show confirmation forms, optionally answering an earlier question. */
+export async function callToolWithForm(
+  name: string,
+  args: Record<string, unknown>,
+  answer?: { requestState: string; form: FormAnswer },
+): Promise<McpResponse<ConfirmableResult>> {
+  const params: Record<string, unknown> = { name, arguments: args };
+  if (answer !== undefined) {
+    params.requestState = answer.requestState;
+    params.inputResponses = {
+      confirm: answer.form.action === "accept" ? { action: "accept", content: { confirm_text: answer.form.typed } } : { action: answer.form.action },
+    };
+  }
+  const id = nextId++;
+  const response = await post(id, "tools/call", params, undefined, { form: true });
+  return { id, status: response.status, body: await readJsonRpc<ConfirmableResult>(response) };
+}
+
+/**
+ * Calls a tool as a person who confirms it by typing `word` (two requests: the question, then the
+ * answer with the sealed state). If the tool answers without asking (a refusal before the
+ * question, or nothing to confirm), that first answer is returned. `asked` says which it was.
+ */
+export async function confirmTool(name: string, args: Record<string, unknown>, word: string): Promise<McpResponse<ToolResult> & { asked: boolean }> {
+  const first = await callToolWithForm(name, args);
+  const state = first.body.result?.requestState;
+  if (first.body.result?.resultType !== "input_required" || state === undefined) return { ...first, asked: false };
+  return { ...(await callToolWithForm(name, args, { requestState: state, form: { action: "accept", typed: word } })), asked: true };
 }
 
 // The server may answer with plain JSON or with a short SSE stream; clients must accept both.

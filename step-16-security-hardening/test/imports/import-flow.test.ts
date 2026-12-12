@@ -12,7 +12,8 @@ import { neonPlacements } from "../../src/db/tenant-db";
 import { userStateFor, type UserState } from "../../src/state/user-state";
 import type { Tenant } from "../../src/tenant";
 import { connectNewUser, registerClient, type SignedInUser } from "../auth-helpers";
-import { callTool, useToken } from "../mcp";
+import { callTool, confirmTool, useToken } from "../mcp";
+// Step 16: approving, replacing, overwriting, importing and removing now need the typed word (confirmTool).
 import { seedCompany, seedDedicatedCompany, withOwnerRollback, withWriteClient, type TestDatabase } from "../sales-helpers";
 
 // Step 12: background order imports end to end, against real Postgres (the step-16-test Neon
@@ -403,7 +404,7 @@ describe("over /mcp, with the real local queue", () => {
     const { user } = await newCompany();
     useToken(user.accessToken);
     const csv = [HEADER, "MCP-1,2026-11-01,Harbor Mart,Black Tea 1kg,2", "MCP-2,2026-11-01,Harbor Mart,Unicorn Milk,1", "MCP-3,2999-01-01,Harbor Mart,Black Tea 1kg,1"].join("\n");
-    const started = (await callTool("bulk_import_orders", { csv })).body.result;
+    const started = (await confirmTool("bulk_import_orders", { csv }, "IMPORT")).body.result;
     expect(started?.isError).not.toBe(true);
     const importId = (started?.structuredContent as { import_id: string }).import_id;
     expect(importId).toMatch(/^IMP-[0-9A-F]{16}$/);

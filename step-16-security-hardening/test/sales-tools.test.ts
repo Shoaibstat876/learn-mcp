@@ -42,7 +42,8 @@ describe("the tools and their annotations", () => {
       "create_order", "update_company_settings", "invite_member", "remove_member", "add_policy_document", "update_company_playbook",
       "add_to_draft", "clear_draft", "submit_draft", "bulk_import_orders", "start_sales_report", "approve_report", "generate_sales_report",
     ]);
-    const DESTRUCTIVE = new Set(["remove_member", "add_policy_document", "clear_draft"]);
+    // Step 16: the six tools that confirm first are all destructive (SECURITY.md, section 6).
+    const DESTRUCTIVE = new Set(["remove_member", "add_policy_document", "clear_draft", "approve_report", "bulk_import_orders", "update_company_playbook"]);
     const NOT_IDEMPOTENT = new Set(["update_company_playbook", "add_to_draft", "bulk_import_orders", "start_sales_report", "generate_sales_report"]);
     for (const tool of tools) {
       expect(tool.annotations?.readOnlyHint).toBe(!WRITES.has(tool.name));

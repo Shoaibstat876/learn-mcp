@@ -65,6 +65,8 @@ function paramsFor(sql: string, orgId: string): unknown[] {
   if (/public\.reports\b/.test(sql)) return [orgId, ...new Array<null>(highest - 1).fill(null)];
   // Step 15: every outbox query casts its parameters too; a month's total takes its first day.
   if (/public\.event_outbox\b/.test(sql)) return [orgId, ...new Array<null>(highest - 1).fill(null)];
+  // Step 16: a company's newest audit entries take how many to show.
+  if (/public\.audit_log\b/.test(sql) && /LIMIT \$2\b/.test(sql)) return [orgId, 50];
   if (highest === 2 && /\$2::date\b/.test(sql)) return [orgId, "2026-01-01"];
   if (/\$2::int\[\]/.test(sql)) return [orgId, [1, 2]];
   if (/\$3::int\[\]/.test(sql)) return [orgId, "IMP-0000000000000001", [1, 2]];

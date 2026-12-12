@@ -3,7 +3,8 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { forTenant } from "../../src/db/tenant-db";
 import { tenantKey, type Tenant } from "../../src/tenant";
 import { connectNewUser, reconnect, registerClient, type SignedInUser } from "../auth-helpers";
-import { callTool, mcpRaw, mcpRequest, useToken, type McpResponse, type ToolResult } from "../mcp";
+import { callTool, confirmTool, mcpRaw, mcpRequest, useToken, type McpResponse, type ToolResult } from "../mcp";
+// Step 16: approving, replacing, overwriting, importing and removing now need the typed word (confirmTool).
 import { VICTIM_MARKERS, refused, seedDedicatedCompany, seedVictim, withOwnerRollback, withRawConnector, withWriteClient } from "../sales-helpers";
 
 // The cross-tenant suite (step 07, book lesson 19.12). Two companies:
@@ -334,17 +335,22 @@ describe("a company's life: invite, accept, remove", () => {
   it("a removed member is refused on their very next call (401), with the token they still hold", async () => {
     const leaver = await connectNewUser(clientId, { chooseOrgId: dedicated.orgId, afterSignUp: (userId) => addMember(dedicated.orgId, userId, "member") });
     expect((await as(leaver, () => mcpRaw("tools/list"))).status).toBe(200);
-    const removed = await as(dedicated, async () => callTool("remove_member", { email: await emailOf(leaver.userId) }));
+    const leaverEmail = await emailOf(leaver.userId);
+    const removed = await as(dedicated, () => confirmTool("remove_member", { email: leaverEmail }, leaverEmail));
     expect(removed.body.result?.structuredContent?.status).toBe("removed");
     useToken(leaver.accessToken);
     expect((await mcpRaw("tools/list")).status).toBe(401);
   });
 
   it("an admin cannot remove a member of another company, themselves, or the last admin", async () => {
-    const other = await as(shared, async () => callTool("remove_member", { email: await emailOf(dedicatedMember.userId) }));
+    // Confirmed with the typed email, so these refusals come from the removal rules, not the form.
+    const otherEmail = await emailOf(dedicatedMember.userId);
+    const other = await as(shared, () => confirmTool("remove_member", { email: otherEmail }, otherEmail));
     expect(other.body.result?.structuredContent?.status).toBe("not_member");
     expect(await roleIn(dedicated.orgId, dedicatedMember.userId)).toBe("member");
-    const self = await as(shared, async () => callTool("remove_member", { email: await emailOf(shared.userId) }));
+    const selfEmail = await emailOf(shared.userId);
+    const self = await as(shared, () => confirmTool("remove_member", { email: selfEmail }, selfEmail));
     expect(refused(self)).toBe(true);
+    expect(text(self)).toContain("cannot remove yourself");
   });
 });

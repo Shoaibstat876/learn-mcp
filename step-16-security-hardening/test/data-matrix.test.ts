@@ -214,8 +214,9 @@ describe("the data matrix: every tool, as another company", () => {
     } while (cursor);
     expect(total).toBe(73);
     // About 30 tool calls in a row, each a round trip to Neon: more than the 60 s default on a
-    // slow link. Only the time limit is longer; every assertion is unchanged.
-  }, 180_000);
+    // slow link. Step 16 adds an audit write to every call, so the limit is longer again. Only the
+    // time limit is longer; every assertion is unchanged.
+  }, 360_000);
 
   it("create_order: another company's customer gets exactly the same 'not found' as one that does not exist", async () => {
     const order = (customer: string) => ({ order_ref: "MATRIX-NF", customer, items: [{ product: "Black Tea 1kg", quantity: 1 }] });
