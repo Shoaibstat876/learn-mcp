@@ -1,0 +1,132 @@
+# Step 17 CI: on EVERY push (README: "Run tests in CI on every push"; checklist: "the cross-tenant
+# suite runs in CI on every push"), so there is deliberately no paths filter. Two jobs:
+#
+#   checks    no database, no secrets: typecheck (Worker, tests, widgets), the architecture check
+#             (scripts/check-architecture.sh, rules A1 to A5), the offline Workers-runtime suites and
+#             the Node tests that need no database.
+#   database  the full database suite, the cross-tenant suite included, against a DISPOSABLE Postgres
+#             with pgvector that lives only for this job (a service container on the runner). It is
+#             never Neon. scripts/ci-database.ts refuses anything but this run's own databases, and
+#             scripts/ci-assert-report.ts fails the job if any test failed or was skipped, or if a
+#             required tenant-isolation suite is missing from the run.
+#
+# Least privilege: read-only repository token, no Cloudflare, Neon or Anthropic credential, no
+# deploy. The two database passwords are random per run, masked, and die with the container.
+# Neon-specific behaviour (the timeline check, TLS to Neon, Hyperdrive itself) is verified by the
+# same suite on the step-17-test Neon branch, locally, before a release (TEST-PLAN.md section 2).
+
+name: step-17 ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: step-17-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+    working-directory: step-17-testing-and-observability
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.23.0"
+          cache: npm
+          cache-dependency-path: step-17-testing-and-observability/package-lock.json
+      - name: Install (exact lockfile, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Architecture check (ARCHITECTURE.md, rules A1 to A5)
+        run: npm run check:architecture
+      - name: Offline suites (Workers runtime and Node, no database)
+        run: npm run test:ci
+
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        # pgvector 0.8.2 on PostgreSQL 17, pinned by digest.
+        image: pgvector/pgvector:0.8.2-pg17@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966
+        env:
+          POSTGRES_USER: postgres
+          # The container's superuser, used only by the set-up step below. Not a secret: the
+          # container exists only for this job and is not reachable from outside the runner.
+          POSTGRES_PASSWORD: ci-container-superuser-not-a-secret
+        ports:
+          - 127.0.0.1:5432:5432
+        # Healthy only when the real server accepts TCP: while the image initialises its data
+        # directory, a temporary server listens on the Unix socket alone and then restarts, so a
+        # socket check could pass before the set-up step below can safely connect.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.23.0"
+          cache: npm
+          cache-dependency-path: step-17-testing-and-observability/package-lock.json
+      - name: Install (exact lockfile, no install scripts)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Create this run's disposable databases
+        env:
+          CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          # Random per run, masked in the log, passed to psql on stdin (never in a command line).
+          owner_password="$(openssl rand -hex 32)"
+          connector_password="$(openssl rand -base64 48 | tr '+/' '-_' | tr -d '=\n' | cut -c1-43)"
+          echo "::add-mask::${owner_password}"
+          echo "::add-mask::${connector_password}"
+          marker="stockroom-ci-disposable run=${GITHUB_RUN_ID}"
+          # Like Neon's owner role: not a superuser, but may create roles and databases and bypasses
+          # RLS as an owner does. The app's own connector role (migration 0005) gets none of these.
+          printf '%s\n' \
+            "\\set ON_ERROR_STOP on" \
+            "CREATE ROLE stockroom_ci_owner LOGIN CREATEROLE CREATEDB BYPASSRLS PASSWORD '${owner_password}';" \
+            "CREATE DATABASE stockroom_ci OWNER stockroom_ci_owner;" \
+            "CREATE DATABASE stockroom_ci_enterprise OWNER stockroom_ci_owner;" \
+            "COMMENT ON DATABASE stockroom_ci IS '${marker}';" \
+            "COMMENT ON DATABASE stockroom_ci_enterprise IS '${marker}';" \
+            "\\connect stockroom_ci" \
+            "CREATE EXTENSION IF NOT EXISTS vector;" \
+            "\\connect stockroom_ci_enterprise" \
+            "CREATE EXTENSION IF NOT EXISTS vector;" \
+            | docker exec -i "${CONTAINER}" psql -q -U postgres -d postgres
+          {
+            echo "STOCKROOM_DB_TARGET_MODE=ci-disposable"
+            echo "CI_DATABASE_URL=postgresql://stockroom_ci_owner:${owner_password}@127.0.0.1:5432/stockroom_ci"
+            echo "CI_ENTERPRISE_DATABASE_URL=postgresql://stockroom_ci_owner:${owner_password}@127.0.0.1:5432/stockroom_ci_enterprise"
+            echo "CI_CONNECTOR_PASSWORD=${connector_password}"
+          } >> "${GITHUB_ENV}"
+      - name: Database suite on disposable Postgres (includes the cross-tenant suite)
+        run: npm run test:db:ci
+      - name: Keep the test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: step-17-database-report
+          path: step-17-testing-and-observability/reports/
+          if-no-files-found: warn
+          retention-days: 30
