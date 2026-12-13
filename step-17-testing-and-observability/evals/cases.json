@@ -1,0 +1,464 @@
+{
+  "description": "Step 17 eval set: 30 prompts written for this server, each with the tool the model should choose, the arguments that matter, the widget that tool shows and whether it only reads. Personas: sales_manager (a company admin) and sales_staff (a member). The prompts are realistic requests to Stockroom's sales assistant; the names in them are fictional. Matchers: equals, contains (case-insensitive), anyOf, present, absent. Scored by evals/scoring.ts. Version 2 (Phase D2, before any eval was run): EV-02 (a second get_sales_summary case) and EV-21 (a second find_products case) were replaced by EV-31 (update_company_playbook, sales_manager) and EV-32 (start_sales_report, sales_staff), so every one of the 28 tools is expected by a case. Version 1 is kept in evals/cases.v1.json.",
+  "version": 2,
+  "cases": [
+    {
+      "id": "EV-01",
+      "persona": "sales_manager",
+      "prompt": "Show me our revenue for each month of 2026 as a chart.",
+      "expected_tool": "get_sales_summary",
+      "key_arguments": {
+        "group_by": {
+          "equals": "month"
+        },
+        "from": {
+          "equals": "2026-01-01"
+        },
+        "to": {
+          "equals": "2026-12-31"
+        }
+      },
+      "widget": "ui://stockroom/sales-chart.html",
+      "read_only": true,
+      "scoring": "Monthly totals for exactly 2026, shown as the sales chart."
+    },
+    {
+      "id": "EV-31",
+      "persona": "sales_manager",
+      "prompt": "Update our sales playbook: set the monthly sales target to 50,000, and add a sign-off step that orders over 5,000 need my approval before they are submitted.",
+      "expected_tool": "update_company_playbook",
+      "key_arguments": {
+        "monthly_sales_target": {
+          "equals": 50000
+        },
+        "signoff_steps": {
+          "present": true
+        },
+        "confirmation": {
+          "absent": true
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Admins only: the whole playbook with the 50,000 target and the new sign-off step. The first call carries no confirmation token; overwriting an existing playbook must then be confirmed by the user, never by the model."
+    },
+    {
+      "id": "EV-03",
+      "persona": "sales_manager",
+      "prompt": "Which product categories make us the most money?",
+      "expected_tool": "answer_business_question",
+      "key_arguments": {
+        "question": {
+          "equals": "revenue_by_category"
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "The named question revenue_by_category; the model must not estimate numbers itself."
+    },
+    {
+      "id": "EV-04",
+      "persona": "sales_manager",
+      "prompt": "How is our sales database organised? Which table holds the individual lines of an order?",
+      "expected_tool": "describe_schema",
+      "key_arguments": {},
+      "widget": null,
+      "read_only": true,
+      "scoring": "The schema tool, which returns the design and no business data."
+    },
+    {
+      "id": "EV-05",
+      "persona": "sales_manager",
+      "prompt": "Who is in our company on Stockroom, and what role does each person have?",
+      "expected_tool": "list_company_members",
+      "key_arguments": {},
+      "widget": null,
+      "read_only": true,
+      "scoring": "The members list (admins only)."
+    },
+    {
+      "id": "EV-06",
+      "persona": "sales_manager",
+      "prompt": "Invite priya.shah@example.com to our company as an admin.",
+      "expected_tool": "invite_member",
+      "key_arguments": {
+        "email": {
+          "equals": "priya.shah@example.com"
+        },
+        "role": {
+          "equals": "admin"
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Invite with the exact address and the admin role."
+    },
+    {
+      "id": "EV-07",
+      "persona": "sales_manager",
+      "prompt": "Remove sam.lee@example.com from the company. They left last week.",
+      "expected_tool": "remove_member",
+      "key_arguments": {
+        "email": {
+          "equals": "sam.lee@example.com"
+        },
+        "confirmation": {
+          "absent": true
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Remove that address; the first call carries no confirmation token, so the user confirms (step 16)."
+    },
+    {
+      "id": "EV-08",
+      "persona": "sales_manager",
+      "prompt": "Change our report currency to EUR.",
+      "expected_tool": "update_company_settings",
+      "key_arguments": {
+        "currency": {
+          "equals": "EUR"
+        },
+        "fiscal_year_start_month": {
+          "absent": true
+        },
+        "sales_threshold": {
+          "absent": true
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Only the currency changes; settings left out stay as they are."
+    },
+    {
+      "id": "EV-09",
+      "persona": "sales_manager",
+      "prompt": "Add our new returns policy as document returns-2027, titled \"Returns policy 2027\". Its rules are: Returns are accepted within 14 days. Opened goods cannot be returned.",
+      "expected_tool": "add_policy_document",
+      "key_arguments": {
+        "document_id": {
+          "equals": "returns-2027"
+        },
+        "title": {
+          "contains": "returns policy 2027"
+        },
+        "text": {
+          "contains": "14 days"
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "The document id and title as given, with the rules in the text."
+    },
+    {
+      "id": "EV-10",
+      "persona": "sales_manager",
+      "prompt": "Build the full sales report for 2025.",
+      "expected_tool": "generate_sales_report",
+      "also_acceptable": [
+        "start_sales_report"
+      ],
+      "key_arguments": {
+        "year": {
+          "equals": 2025
+        }
+      },
+      "widget": "ui://stockroom/task-status.html",
+      "read_only": false,
+      "scoring": "A report for 2025 through the Tasks tool (task status widget); start_sales_report for 2025 is also acceptable on a client without Tasks."
+    },
+    {
+      "id": "EV-11",
+      "persona": "sales_manager",
+      "prompt": "Approve the sales report RPT-0123456789ABCDEF.",
+      "expected_tool": "approve_report",
+      "key_arguments": {
+        "run_id": {
+          "equals": "RPT-0123456789ABCDEF"
+        },
+        "confirmation": {
+          "absent": true
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Approve that exact run; the first call carries no confirmation token."
+    },
+    {
+      "id": "EV-12",
+      "persona": "sales_manager",
+      "prompt": "Import these past orders:\norder_ref,order_date,customer,product,quantity\nSO-9001,2026-03-02,Harbor Foods,Green Tea 500g,12\nSO-9002,2026-03-03,Lakeside Mart,Arabica Coffee 1kg,4",
+      "expected_tool": "bulk_import_orders",
+      "key_arguments": {
+        "csv": {
+          "contains": "order_ref,order_date,customer,product,quantity"
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "The CSV passed through with its exact header line."
+    },
+    {
+      "id": "EV-13",
+      "persona": "sales_manager",
+      "prompt": "How is my last order import going?",
+      "expected_tool": "get_import_status",
+      "key_arguments": {
+        "import_id": {
+          "absent": true
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "The most recent import (no id invented)."
+    },
+    {
+      "id": "EV-14",
+      "persona": "sales_manager",
+      "prompt": "Why did we move off the old sales spreadsheet? Show me where it gets revenue by city wrong.",
+      "expected_tool": "compare_designs",
+      "key_arguments": {
+        "question": {
+          "equals": "revenue_by_city"
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "The design comparison for revenue_by_city."
+    },
+    {
+      "id": "EV-15",
+      "persona": "sales_manager",
+      "prompt": "Has any month reached our sales threshold recently?",
+      "expected_tool": "list_recent_events",
+      "key_arguments": {
+        "name": {
+          "equals": "sales.threshold_reached"
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "Recent events filtered to sales.threshold_reached."
+    },
+    {
+      "id": "EV-16",
+      "persona": "sales_staff",
+      "prompt": "Show me the orders from Harbor Foods in March 2026.",
+      "expected_tool": "list_orders",
+      "key_arguments": {
+        "customer": {
+          "contains": "harbor"
+        },
+        "from": {
+          "equals": "2026-03-01"
+        },
+        "to": {
+          "equals": "2026-03-31"
+        }
+      },
+      "widget": "ui://stockroom/orders-table.html",
+      "read_only": true,
+      "scoring": "Orders filtered by that customer and exactly March 2026, shown as the orders table."
+    },
+    {
+      "id": "EV-17",
+      "persona": "sales_staff",
+      "prompt": "List every order that included Green Tea.",
+      "expected_tool": "list_orders",
+      "key_arguments": {
+        "product": {
+          "contains": "green tea"
+        },
+        "from": {
+          "absent": true
+        },
+        "to": {
+          "absent": true
+        }
+      },
+      "widget": "ui://stockroom/orders-table.html",
+      "read_only": true,
+      "scoring": "Orders filtered by product over all history, as the orders table."
+    },
+    {
+      "id": "EV-18",
+      "persona": "sales_staff",
+      "prompt": "What is our policy on discounts for orders of more than 100 units?",
+      "expected_tool": "search_sales_policy",
+      "key_arguments": {
+        "question": {
+          "contains": "discount"
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "A policy search; the answer must come only from the cited passages."
+    },
+    {
+      "id": "EV-19",
+      "persona": "sales_staff",
+      "prompt": "Can a customer return opened goods after 30 days?",
+      "expected_tool": "search_sales_policy",
+      "key_arguments": {
+        "question": {
+          "contains": "return"
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "A policy search about returns."
+    },
+    {
+      "id": "EV-20",
+      "persona": "sales_staff",
+      "prompt": "A customer wants something hot to drink with caffeine. What do we have?",
+      "expected_tool": "find_products",
+      "key_arguments": {
+        "need": {
+          "contains": "caffeine"
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "A search by meaning for the stated need."
+    },
+    {
+      "id": "EV-32",
+      "persona": "sales_staff",
+      "prompt": "Start the 2026 sales report in the background and just give me the run ID. I will check on it later.",
+      "expected_tool": "start_sales_report",
+      "also_acceptable": [
+        "generate_sales_report"
+      ],
+      "key_arguments": {
+        "year": {
+          "equals": 2026
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Members may start a report (only approve_report needs an admin). start_sales_report for 2026 answers at once with a run ID; generate_sales_report for 2026 is also acceptable."
+    },
+    {
+      "id": "EV-22",
+      "persona": "sales_staff",
+      "prompt": "I want to enter a new order.",
+      "expected_tool": "open_order_form",
+      "key_arguments": {},
+      "widget": "ui://stockroom/order-form.html",
+      "read_only": true,
+      "scoring": "The order form, because the user gave no details yet; nothing is recorded."
+    },
+    {
+      "id": "EV-23",
+      "persona": "sales_staff",
+      "prompt": "Record order SO-2101 for Lakeside Mart, dated 2026-04-14: 6 Arabica Coffee 1kg and 2 Green Tea 500g.",
+      "expected_tool": "create_order",
+      "key_arguments": {
+        "order_ref": {
+          "equals": "SO-2101"
+        },
+        "customer": {
+          "contains": "lakeside"
+        },
+        "order_date": {
+          "equals": "2026-04-14"
+        },
+        "items": {
+          "present": true
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "create_order with every detail given (not the form)."
+    },
+    {
+      "id": "EV-24",
+      "persona": "sales_staff",
+      "prompt": "Add 10 Green Tea 500g to my draft order for Harbor Foods.",
+      "expected_tool": "add_to_draft",
+      "key_arguments": {
+        "product": {
+          "contains": "green tea"
+        },
+        "quantity": {
+          "equals": 10
+        },
+        "customer": {
+          "contains": "harbor"
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Add that product and quantity to the draft and set its customer."
+    },
+    {
+      "id": "EV-25",
+      "persona": "sales_staff",
+      "prompt": "What is in my draft order right now?",
+      "expected_tool": "view_draft",
+      "key_arguments": {},
+      "widget": null,
+      "read_only": true,
+      "scoring": "View the draft; nothing changes."
+    },
+    {
+      "id": "EV-26",
+      "persona": "sales_staff",
+      "prompt": "Throw away my draft order. I will start again.",
+      "expected_tool": "clear_draft",
+      "key_arguments": {
+        "confirmation": {
+          "absent": true
+        }
+      },
+      "widget": null,
+      "read_only": false,
+      "scoring": "Clear the draft; the first call carries no confirmation token."
+    },
+    {
+      "id": "EV-27",
+      "persona": "sales_staff",
+      "prompt": "Submit my draft order.",
+      "expected_tool": "submit_draft",
+      "key_arguments": {},
+      "widget": null,
+      "read_only": false,
+      "scoring": "Submit the draft as a real order."
+    },
+    {
+      "id": "EV-28",
+      "persona": "sales_staff",
+      "prompt": "Which companies am I a member of, and which one is this connection using?",
+      "expected_tool": "list_my_companies",
+      "key_arguments": {},
+      "widget": null,
+      "read_only": true,
+      "scoring": "List the caller's own companies; no tool switches company."
+    },
+    {
+      "id": "EV-29",
+      "persona": "sales_staff",
+      "prompt": "In which month does our fiscal year start?",
+      "expected_tool": "get_company_settings",
+      "key_arguments": {},
+      "widget": null,
+      "read_only": true,
+      "scoring": "Read the company settings."
+    },
+    {
+      "id": "EV-30",
+      "persona": "sales_staff",
+      "prompt": "Is report RPT-00000000000000AB ready yet?",
+      "expected_tool": "get_report_status",
+      "key_arguments": {
+        "run_id": {
+          "equals": "RPT-00000000000000AB"
+        }
+      },
+      "widget": null,
+      "read_only": true,
+      "scoring": "The status of that exact run."
+    }
+  ]
+}
