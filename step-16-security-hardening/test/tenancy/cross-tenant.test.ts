@@ -22,14 +22,33 @@ let shared: SignedInUser;
 let dedicated: SignedInUser;
 let dedicatedMember: SignedInUser;
 
-afterEach(() => useToken(undefined));
+// Every call made through as(), until it settles. A test that times out is not stopped by Vitest:
+// its calls carry on in the background, and since useToken() sets one token for the whole file,
+// a leftover call can switch the token under the next test (seen 13 December 2026: the next test
+// found an extra audit row in the shared company). So after each test, wait for every call it
+// started to finish before the next test begins, and long loops also stop when their test's
+// signal aborts (see "no tool crosses" below).
+const inFlight = new Set<Promise<unknown>>();
+
+afterEach(async () => {
+  await Promise.allSettled([...inFlight]);
+  useToken(undefined);
+});
 
 async function as<T>(user: SignedInUser, work: () => Promise<T>): Promise<T> {
-  useToken(user.accessToken);
+  const call = (async () => {
+    useToken(user.accessToken);
+    try {
+      return await work();
+    } finally {
+      useToken(undefined);
+    }
+  })();
+  inFlight.add(call);
   try {
-    return await work();
+    return await call;
   } finally {
-    useToken(undefined);
+    inFlight.delete(call);
   }
 }
 
@@ -123,14 +142,19 @@ describe("no tool crosses between a shared and a dedicated company", () => {
     ["list_recent_events", { limit: 20 }],
   ];
 
-  it("the shared company never sees a dedicated company's row, and the dedicated company never sees a shared one's", async () => {
+  // 28 tool calls, each opening a TLS connection to Neon in US East 2: alone it took 207 s and
+  // 245 s on 13 December 2026, past the old 180 s limit, without any leak. A leak still fails at
+  // once; the limit only decides how long a slow link may take.
+  it("the shared company never sees a dedicated company's row, and the dedicated company never sees a shared one's", async ({ signal }) => {
     for (const [name, args] of calls) {
+      signal.throwIfAborted(); // timed out: make no more calls (see inFlight above)
       const fromShared = text(await as(shared, () => callTool(name, args)));
+      signal.throwIfAborted();
       const fromDedicated = text(await as(dedicated, () => callTool(name, args)));
       expect({ name, leaks: leaksOf(fromShared, DEDICATED_MARKERS) }).toEqual({ name, leaks: [] });
       expect({ name, leaks: leaksOf(fromDedicated, VICTIM_MARKERS) }).toEqual({ name, leaks: [] });
     }
-  }, 180_000);
+  }, 360_000);
 
   it("a guessed order id or customer of the other company finds nothing", async () => {
     const guess = await as(shared, () => callTool("list_orders", { customer: "Enterprise Secret Buyer" }));

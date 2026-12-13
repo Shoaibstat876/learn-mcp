@@ -235,6 +235,32 @@ describe("bulk_import_orders through the browser approval", () => {
   });
 });
 
+describe("an approval works only for the tool and target it was given for", () => {
+  it("an approved remove_member token removes no other member, and starts no import", async () => {
+    const alice = await signUp();
+    const bob = await signUp();
+    const carol = await signUp();
+    await addMember(alice.orgId, bob);
+    await addMember(alice.orgId, carol);
+    const send = vi.spyOn(env.ORDER_IMPORTS, "send");
+    const sendBatch = vi.spyOn(env.ORDER_IMPORTS, "sendBatch");
+    const { id, token } = await firstCall(alice.tenant, "remove_member", { email: bob.email });
+    expect((await page(alice, id, { typed: bob.email })).status).toBe(200);
+
+    // Another target, same tool: Carol stays.
+    expect(textOf(await call(alice.tenant, "remove_member", { email: carol.email, confirmation: token }))).toMatch(/^Not confirmed:/);
+    expect(await membershipOf(alice.orgId, carol)).not.toBeNull();
+    // Another tool: nothing registered or queued.
+    const csv = "order_ref,order_date,customer,product,quantity\nX-1,2026-01-15,Acme,Widget,2";
+    expect(textOf(await call(alice.tenant, "bulk_import_orders", { csv, confirmation: token }))).toMatch(/^Not confirmed:/);
+    expect(await watches(alice.tenant)).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendBatch).not.toHaveBeenCalled();
+    // Bob, the member the approval names, is still there: none of the above used it on him.
+    expect(await membershipOf(alice.orgId, bob)).not.toBeNull();
+  });
+});
+
 describe("approve_report, add_policy_document, update_company_playbook (Neon-reading; offline checks only)", () => {
   const CALLS: [string, Record<string, unknown>][] = [
     ["approve_report", { run_id: "RPT-0123456789ABCDEF0123456789ABCDEF" }],

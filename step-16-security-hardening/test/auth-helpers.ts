@@ -151,6 +151,8 @@ export async function connectNewUser(
     chooseOrgId?: string;
     /** Runs after sign-up and before the company is chosen, with the new user's id. */
     afterSignUp?: (userId: string) => Promise<void>;
+    /** The scope the app asks for (default: every Stockroom scope); null sends no scope parameter. */
+    scope?: string | null;
   } = {},
 ): Promise<SignedInUser> {
   const browser = new Browser();
@@ -165,12 +167,18 @@ export async function connectNewUser(
     redirect_uri: REDIRECT_URI,
     // Step 16: ask for every Stockroom scope, as a client following the 401 challenge would; consent
     // grants only those the role allows (a member gets read and write, an admin all three).
-    scope: "openid profile email offline_access stockroom:read stockroom:write stockroom:admin",
+    scope: options.scope ?? "openid profile email offline_access stockroom:read stockroom:write stockroom:admin",
     state: "state-123",
     code_challenge: challenge,
     code_challenge_method: "S256",
     resource: RESOURCE,
   }).toString();
+  if (options.scope === null) {
+    // A client that names no scope at all (SECURITY.md 4.3: it must get read only).
+    const query = new URLSearchParams(authorize.search);
+    query.delete("scope");
+    authorize.search = query.toString();
+  }
   const start = await browser.fetch(authorize.pathname + authorize.search);
   const signInPage = start.headers.get("location");
   if (start.status !== 302 || signInPage === null || !signInPage.includes("/sign-in")) {

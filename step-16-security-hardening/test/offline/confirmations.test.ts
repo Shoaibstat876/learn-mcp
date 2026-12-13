@@ -148,6 +148,18 @@ describe("the binding: company, user, tool and validated arguments", () => {
     expect(codecFor("x".repeat(32))).not.toBeNull();
   });
 
+  it("rotation rehearsal (SECURITY.md 11.1): after REQUEST_STATE_HMAC_KEY changes, a challenge sealed with the old key is refused", async () => {
+    // Two disposable test keys, never used anywhere else; production keys are not involved.
+    const before = codecFor("rotation-rehearsal-old-key-0123456789abcdef")!;
+    const after = codecFor("rotation-rehearsal-new-key-0123456789abcdef")!;
+    const payload = { v: 1, org: "o1", user: "u1", tool: "clear_draft", args: "h", nonce: "n1", exp: 0 } as never;
+    const sealed = await before.mint(payload);
+    const ctx = {} as never;
+    await expect(before.verify(sealed, ctx)).resolves.toBeTruthy(); // positive control: the same key opens it
+    await expect(after.verify(sealed, ctx)).rejects.toThrow(); // the new key refuses it: the user is asked again
+    await expect(after.verify(await after.mint(payload), ctx)).resolves.toBeTruthy(); // and new challenges work
+  });
+
   it("only a 2026-07-28 request whose client declares form elicitation can approve", () => {
     const ctx = (capabilities: unknown) => ({ mcpReq: { envelope: { "io.modelcontextprotocol/clientCapabilities": capabilities } } }) as never;
     expect(canElicitForm("modern", ctx({ elicitation: {} }))).toBe(true);

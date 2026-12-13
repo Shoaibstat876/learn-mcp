@@ -68,6 +68,58 @@ async function rpc(method: string, params: Record<string, unknown>, scopes = [SC
   return `${[...response.headers].map(([k, v]) => `${k}: ${v}`).join("\n")}\n${await response.text()}`;
 }
 
+// Down the error paths on purpose (see the header): reads, writes, confirmations, search, tasks,
+// events, a screen, a tampered state, an unknown tool, bad input and a missing scope.
+const CALLS: [string, Record<string, unknown>, string[]?][] = [
+  ["tools/call", { name: "list_orders", arguments: {} }],
+  ["tools/call", { name: "get_sales_summary", arguments: { group_by: "month" } }],
+  ["tools/call", { name: "describe_schema", arguments: {} }],
+  ["tools/call", { name: "create_order", arguments: { customer: "Acme", items: [{ product: "Widget", quantity: 1 }] } }],
+  ["tools/call", { name: "update_company_settings", arguments: { currency: "USD" } }],
+  ["tools/call", { name: "approve_report", arguments: { run_id: "00000000-0000-4000-8000-000000000000" } }],
+  ["tools/call", { name: "add_policy_document", arguments: { document_id: "delivery-rules", title: "Delivery", text: "Rule one." } }],
+  ["tools/call", { name: "get_import_status", arguments: {} }],
+  ["tools/call", { name: "search_sales_policy", arguments: { question: "What is the delivery rule?" } }],
+  ["tools/call", { name: "list_my_companies", arguments: {} }],
+  ["tools/call", { name: "clear_draft", arguments: {}, requestState: "v1.tampered.state", inputResponses: { confirm: { action: "accept", content: { confirm_text: "DISCARD" } } } }],
+  ["tools/call", { name: "no_such_tool", arguments: {} }],
+  ["tools/call", { name: "list_orders", arguments: { page_size: "lots" } }],
+  ["tools/call", { name: "remove_member", arguments: { email: "a@example.com" } }, [SCOPE_READ]],
+  ["tasks/get", { taskId: "00000000-0000-4000-8000-000000000000" }],
+  ["events/list", {}],
+  ["resources/read", { uri: "ui://stockroom/no-such-screen" }],
+];
+
+describe("the caller's token is never passed on to another service (README step 3)", () => {
+  it("no outbound fetch and no Workers AI call carries the bearer token", async () => {
+    await runInDurableObject(userStateFor(who), async (_: UserState, state) => {
+      await state.storage.deleteAll();
+    });
+    captureConsole(); // keep the error paths' logs out of the test output
+    const outbound: string[] = [];
+    // The real fetch is not called: every outbound request is recorded and refused, so nothing
+    // leaves the test whatever the code under test tries.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      outbound.push(`${request.method} ${request.url}\n${[...request.headers].map(([k, v]) => `${k}: ${v}`).join("\n")}\n${init?.body === undefined ? "" : String(init.body)}`);
+      return new Response("refused by the test", { status: 599 });
+    });
+    const aiInputs: string[] = [];
+    vi.spyOn(env.AI, "run").mockImplementation((async (_model: unknown, input: unknown) => {
+      aiInputs.push(safeStringify(input));
+      throw new Error("Workers AI is not reached in this test");
+    }) as typeof env.AI.run);
+
+    for (const [method, params, scopes] of CALLS) await rpc(method, params, scopes);
+
+    for (const request of outbound) expect(request.includes(BEARER), `bearer token in ${request.split("\n")[0]}`).toBe(false);
+    for (const input of aiInputs) expect(input.includes(BEARER), "bearer token in a Workers AI input").toBe(false);
+    // The one place this server fetches is Better Auth's client-metadata lookup (src/auth/cimd-fetch.ts),
+    // which runs during sign-in, never during a tool call. Record what these calls actually sent:
+    expect(outbound).toEqual([]);
+  });
+});
+
 describe("no secret in any log line or response, down the error paths", () => {
   it("the secret bindings, the bearer token and the database connection string never appear", async () => {
     const sentinels = {
@@ -84,26 +136,7 @@ describe("no secret in any log line or response, down the error paths", () => {
     });
     captureConsole();
     const responses: string[] = [];
-    const calls: [string, Record<string, unknown>, string[]?][] = [
-      ["tools/call", { name: "list_orders", arguments: {} }],
-      ["tools/call", { name: "get_sales_summary", arguments: { group_by: "month" } }],
-      ["tools/call", { name: "describe_schema", arguments: {} }],
-      ["tools/call", { name: "create_order", arguments: { customer: "Acme", items: [{ product: "Widget", quantity: 1 }] } }],
-      ["tools/call", { name: "update_company_settings", arguments: { currency: "USD" } }],
-      ["tools/call", { name: "approve_report", arguments: { run_id: "00000000-0000-4000-8000-000000000000" } }],
-      ["tools/call", { name: "add_policy_document", arguments: { document_id: "delivery-rules", title: "Delivery", text: "Rule one." } }],
-      ["tools/call", { name: "get_import_status", arguments: {} }],
-      ["tools/call", { name: "search_sales_policy", arguments: { question: "What is the delivery rule?" } }],
-      ["tools/call", { name: "list_my_companies", arguments: {} }],
-      ["tools/call", { name: "clear_draft", arguments: {}, requestState: "v1.tampered.state", inputResponses: { confirm: { action: "accept", content: { confirm_text: "DISCARD" } } } }],
-      ["tools/call", { name: "no_such_tool", arguments: {} }],
-      ["tools/call", { name: "list_orders", arguments: { page_size: "lots" } }],
-      ["tools/call", { name: "remove_member", arguments: { email: "a@example.com" } }, [SCOPE_READ]],
-      ["tasks/get", { taskId: "00000000-0000-4000-8000-000000000000" }],
-      ["events/list", {}],
-      ["resources/read", { uri: "ui://stockroom/no-such-screen" }],
-    ];
-    for (const [method, params, scopes] of calls) responses.push(await rpc(method, params, scopes));
+    for (const [method, params, scopes] of CALLS) responses.push(await rpc(method, params, scopes));
 
     expect(captured.length).toBeGreaterThan(3); // the error paths did log
     const everything = { logs: captured.join("\n"), responses: responses.join("\n") };

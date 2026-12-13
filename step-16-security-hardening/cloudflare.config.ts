@@ -65,10 +65,15 @@ export default defineConfig({
 		env: {
 			BETTER_AUTH_URL: bindings.text("https://learn-mcp-step-16.shoaibstar876.workers.dev"),
 			EMBEDDER: bindings.text("bge-m3"),
+			// Declared, never valued here: in production they are Worker secrets, and locally `npm run dev`
+			// reads them from .dev.vars. The Vite plugin takes only DECLARED secrets from .dev.vars, so
+			// without these two lines local dev starts with no BETTER_AUTH_SECRET (13 December 2026).
+			BETTER_AUTH_SECRET: bindings.secret(),
+			REQUEST_STATE_HMAC_KEY: bindings.secret(),
 			// Better Auth's data (users, sessions, OAuth clients, companies, members), used only for auth.
 			DB: bindings.d1({
 				name: "learn-mcp-step-16-auth",
-				id: "00000000-0000-0000-0000-000000000000",
+				id: "690feb75-8320-4a03-8704-45a3c6b9c4de",
 			}),
 			// The business data on Neon's step-16 branch, as the connector role (no BYPASSRLS), with
 			// query caching OFF: a cache keys on the SQL text, not on the company set in the
@@ -76,16 +81,16 @@ export default defineConfig({
 			// connection through CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>, read from
 			// git-ignored files. Never put a local connection string here: it would hold a password.
 			HYPERDRIVE: bindings.hyperdrive({
-				id: "00000000000000000000000000000000",
+				id: "b92d50f4efe94e03acb09ae68143b651",
 			}),
 			// The enterprise tier's own database (stockroom_enterprise), reached only through the
 			// tenant router (src/db/tenant-db.ts).
 			HYPERDRIVE_ENTERPRISE: bindings.hyperdrive({
-				id: "00000000000000000000000000000000",
+				id: "f541718d609046e9ad092f48932f8c62",
 			}),
 			// Per-company settings cache (step 07); keys always start org:<orgId>:.
 			SETTINGS_KV: bindings.kv({
-				id: "00000000000000000000000000000000",
+				id: "8aa0956f3ad0477d9904e27f34787af5",
 			}),
 			ORDER_IMPORTS: bindings.queue({
 				name: "learn-mcp-step-16-order-imports",
