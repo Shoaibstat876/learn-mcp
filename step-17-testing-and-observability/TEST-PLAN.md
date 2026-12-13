@@ -1,6 +1,6 @@
 # Step 17 test plan
 
-Status: **Phase C2, 13 December 2026: implemented and verified offline only.** The plan came before the new tests (README, Build step 2); sections 4 to 6 now record what Phase C2 built and how far each item is verified. Counts marked *static* are `it(`/`test(` calls in the source, which undercount parameterised tests; the others come from Vitest's JSON report and Node's test runner. No database suite, deploy, CI run or paid eval has run yet.
+Status: **Phase D2, 13 December 2026: implemented; verified locally and in GitHub Actions on disposable Postgres; not verified on Neon, not deployed, no eval run.** The plan came before the new tests (README, Build step 2); sections 4 to 6 record what was built and how far each item is verified. Counts marked *static* are `it(`/`test(` calls in the source, which undercount parameterised tests; the others come from Vitest's JSON report and Node's test runner. No deploy, Neon run or paid eval has run yet.
 
 ## 1. Three layers and what each one catches
 
@@ -23,6 +23,8 @@ Status: **Phase C2, 13 December 2026: implemented and verified offline only.** T
 | Architecture check (`npm run check:architecture`) | yes (Git Bash) | yes | none |
 | Evals, automated (`npm run evals`) | by hand, before a release, after spending approval | no: needs an API key and costs money | choice path: none; connector path: the deployed Worker's eval company |
 | Evals, manual | by hand | no | the deployed Worker |
+
+**GitHub Actions (Phase D2).** Run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201), triggered by the push of cb4a1ed to `step-17-testing-and-observability` on 13 December 2026, passed both jobs with no step skipped (Ubuntu 24.04, Node 24.23.0). From the job logs and the uploaded report (`step-17-database-report`, `vitest-database.json`): offline Workers 22 files 228/228; Node 104/104; database suite 24 files 324/324, none failed or skipped; Node database tests 10/10; all 14 migrations applied to both disposable databases, identified as `ci-disposable`. The same counts as the local run. This is disposable Postgres in CI, not Neon.
 
 The 32 tests in `test/state/read-limit`, `test/state/user-state` and `test/tenancy/tenant-helpers` run in both the offline and the database suites. Step 16 counted 593 executions and 561 unique tests. Step 17, measured in Phase D1 (13 December 2026): 228 + 104 + 324 + 10 = **666 executions, 634 unique tests**, all passed, none skipped.
 
@@ -122,14 +124,14 @@ The long-report, import, events and Workflow flows ran under the new connect tim
 
 Source: `step-17-testing-and-observability/README.md` at upstream d1bb6dc (What you will build, Build steps 1 to 7, Submission checklist) and `SUBMITTING.md` section 9.
 
-| ID | Requirement | Implementation | Verification | Evidence | Status (Phase C2) |
+| ID | Requirement | Implementation | Verification | Evidence | Status (Phase D2) |
 | --- | --- | --- | --- | --- | --- |
 | R1 | Fork synced with the bootcamp repo | Merge b368ef1 (Phase A1) | `git rev-list` upstream-only count 0 | Governance checkpoint | VERIFIED LOCALLY (merged and pushed in A1) |
 | R2 | Step 16 copied as `learn-mcp-step-17` with its own resources | This folder; `cloudflare.config.ts` placeholders until provisioning | Typecheck, offline suite, no Step 16 resource ID in the folder | NOTES.md, deploy output | IMPLEMENTED; AWAITING LIVE VERIFICATION (resource IDs are placeholders until provisioning is approved) |
-| R3 | Unit tests in the Workers runtime with real bindings | `vitest.offline.config.ts` | Vitest JSON report | CI run | VERIFIED LOCALLY (228/228) |
-| R4 | Integration tests over MCP as two users, proving one can't see the other's data | `test/tenancy/cross-tenant`, `test/tenant-isolation` | Local Neon run and CI Postgres run | CI run, NOTES.md | IMPLEMENTED (inherited suites); AWAITING CI VERIFICATION |
-| R5 | Cross-tenant suite in CI on every push | `.github/workflows/step-17-ci.yml` database job | CI log names the files and counts | `claude.png` or `chatgpt.png` shows passing CI | IMPLEMENTED; AWAITING CI VERIFICATION |
-| R6 | `evals/` with 30 prompts, expected tools, arguments and widgets | `evals/cases.json` | Schema check in Node tests | the file | IMPLEMENTED; VERIFIED LOCALLY (validation tests) |
+| R3 | Unit tests in the Workers runtime with real bindings | `vitest.offline.config.ts` | Vitest JSON report | CI run | VERIFIED LOCALLY AND IN CI (228/228 in both; run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201)) |
+| R4 | Integration tests over MCP as two users, proving one can't see the other's data | `test/tenancy/cross-tenant`, `test/tenant-isolation` | Local Neon run and CI Postgres run | CI run, NOTES.md | VERIFIED LOCALLY AND IN CI on disposable Postgres (cross-tenant 26/26, tenant-isolation 16/16, data-matrix 7/7, connector-role 13/13); NOT YET ON NEON |
+| R5 | Cross-tenant suite in CI on every push | `.github/workflows/step-17-ci.yml` database job | CI log names the files and counts | `claude.png` or `chatgpt.png` shows passing CI | VERIFIED IN CI: the database job runs on every push; run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201) logged each file and count; screenshot still to take |
+| R6 | `evals/` with 30 prompts, expected tools, arguments and widgets | `evals/cases.json` | Schema check in Node tests | the file | IMPLEMENTED; VERIFIED LOCALLY AND IN CI (validation tests; cases version 2 covers all 28 tools) |
 | R7 | `npm run evals`, choice only, from staging tools/list | `evals/run.ts` (tools from `evals/tools.json`, the server's tools/list generated offline and drift-tested) | Scorer tests; one paid run after approval | `evals/results/*` | IMPLEMENTED; AWAITING LIVE VERIFICATION (paid run not approved) |
 | R8 | Short read-only run through the MCP connector | same script, read-only allowlist | one paid run after approval | `evals/results/*` | IMPLEMENTED; AWAITING LIVE VERIFICATION |
 | R9 | Results table | `evals/results/<label>-<path>-<run>.md`, written by each run | matches the result files | screenshot | IMPLEMENTED (table written per run); AWAITING LIVE VERIFICATION |
@@ -139,12 +141,12 @@ Source: `step-17-testing-and-observability/README.md` at upstream d1bb6dc (What 
 | R13 | Workers Logs and traces on, custom spans around database, queue and Workflow | `cloudflare.config.ts` observability, spans | live trace query | trace screenshot | IMPLEMENTED; AWAITING LIVE VERIFICATION |
 | R14 | OBSERVABILITY.md | the file | read-through | the file | IMPLEMENTED |
 | R15 | ARCHITECTURE.md with the learner's rules | the file (learner decides each rule) | review | the file | IMPLEMENTED (A1 to A5 approved) |
-| R16 | `scripts/check-architecture.sh`: names rule, file and line; fails on a missing folder or a failed search; says what it can't catch | the script | passes clean, fails the fixtures | CI log | VERIFIED LOCALLY (10 fixture tests); AWAITING CI VERIFICATION |
+| R16 | `scripts/check-architecture.sh`: names rule, file and line; fails on a missing folder or a failed search; says what it can't catch | the script | passes clean, fails the fixtures | CI log | VERIFIED LOCALLY AND IN CI (10 fixture tests; the check passed on Linux in run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201)) |
 | R17 | Deliberate driver import fails the check, failure recorded, edit undone | temporary edit, never committed | run output | NOTES.md | VERIFIED LOCALLY (output captured, edit undone, never committed) |
-| R18 | Rule and governed code never in one commit | commit plan | `git log` review | history | NOT IMPLEMENTED (commit phase) |
+| R18 | Rule and governed code never in one commit | commit plan | `git log` review | history | VERIFIED: the rules and their check are commit 561505b, apart from the code they govern (commit afb871a and later) |
 | R19 | Deployed; `/mcp` works; logs, a trace and metrics shown with cf | deploy | `cf o11y telemetry query`, `cf observability tail` | output in NOTES.md | BLOCKED (deploy not authorized) |
 | R20 | Works in claude.ai or Desktop and in ChatGPT | live connectors | real calls | `claude.png`, `chatgpt.png` | BLOCKED (deploy not authorized) |
 | R21 | Screenshots show passing CI, eval results and a trace from Claude or ChatGPT | capture | inspected for content and privacy | the files | NOT IMPLEMENTED |
 | R22 | NOTES.md starts with the live `/mcp` URL; ends with three reflection lines in the learner's words | NOTES.md | review | the file | IMPLEMENTED in part (technical sections); URL and reflection NOT IMPLEMENTED |
-| R23 | No secrets committed (`.dev.vars.example` only) | `.gitignore` | secret scan before commit | scan output | IMPLEMENTED; secret scan before commit pending |
+| R23 | No secrets committed (`.dev.vars.example` only) | `.gitignore` | secret scan before commit | scan output | VERIFIED: secret scan of every committed file and of the CI logs found no secret (Phase D2) |
 | R24 | Tagged `step-17-done`, pushed, form updated | Git, form | `git ls-remote` | receipt | NOT IMPLEMENTED |

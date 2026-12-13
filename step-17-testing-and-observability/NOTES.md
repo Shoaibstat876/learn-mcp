@@ -2,7 +2,7 @@
 
 # Step 17 notes: Testing, evals and observability
 
-Status on 13 December 2026: **implemented, and verified offline and on a disposable local Postgres; not verified on Neon, not deployed, not run in CI, no eval run.** The plan, the new tests and the requirement matrix are in `TEST-PLAN.md`; logging and tracing are in `OBSERVABILITY.md`; the rules are in `ARCHITECTURE.md`.
+Status on 13 December 2026: **implemented, and verified locally and in GitHub Actions (run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201)) on disposable Postgres; not verified on Neon, not deployed, no eval run.** The plan, the new tests and the requirement matrix are in `TEST-PLAN.md`; logging and tracing are in `OBSERVABILITY.md`; the rules are in `ARCHITECTURE.md`.
 
 ## Tests (2026-12-13, local)
 
@@ -14,6 +14,7 @@ Status on 13 December 2026: **implemented, and verified offline and on a disposa
 | Node, no database | the `node --test` part of `npm run test:ci` | 12 files, 104/104 passed, exit 0 (51 in Phase C1, 95 in C2, +9 in D1) |
 | Database integration | `npm run test:db:local` (disposable Postgres, pgvector 0.8.2 on PostgreSQL 17.10, the image CI pins) | 24 files, 324/324 passed, none skipped, exit 0. Tenant isolation, from the JSON report: `test/tenancy/cross-tenant.test.ts` 26/26, `test/tenant-isolation.test.ts` 16/16, `test/data-matrix.test.ts` 7/7 and `test/connector-role.test.ts` 13/13 (62 tests in the four files CI requires; separate files, all inside the 324) |
 | 10 database Node tests (`migrate`, `dates-and-identity`) | the same command | 10/10 passed, exit 0 |
+| GitHub Actions, run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201) (commit cb4a1ed) | push to `step-17-testing-and-observability` | both jobs passed: typecheck, architecture check, offline 228/228, Node 104/104, database 324/324 (24 files, none skipped) and 10/10, from the job logs and the uploaded report |
 | On Neon (`step-17-test`) | `npm test` | **not run**: no Neon branch yet (a spending decision). Disposable Postgres is not Neon: see TEST-PLAN.md section 2 |
 
 Totals: 666 test executions, 634 unique tests (32 run in both the offline and the database suites).
