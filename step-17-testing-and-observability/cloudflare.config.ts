@@ -85,7 +85,7 @@ export default defineConfig({
 			// Better Auth's data (users, sessions, OAuth clients, companies, members), used only for auth.
 			DB: bindings.d1({
 				name: "learn-mcp-step-17-auth",
-				id: "00000000-0000-0000-0000-000000000000",
+				id: "9f079eb6-87bf-4c2a-bb7e-d17bace2f217",
 			}),
 			// The business data on Neon's step-17 branch, as the connector role (no BYPASSRLS), with
 			// query caching OFF: a cache keys on the SQL text, not on the company set in the
@@ -93,16 +93,16 @@ export default defineConfig({
 			// connection through CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>, read from
 			// git-ignored files. Never put a local connection string here: it would hold a password.
 			HYPERDRIVE: bindings.hyperdrive({
-				id: "00000000000000000000000000000000",
+				id: "8c7e0cd53d754c74a2bc01b48b00c90d",
 			}),
 			// The enterprise tier's own database (stockroom_enterprise), reached only through the
 			// tenant router (src/db/tenant-db.ts).
 			HYPERDRIVE_ENTERPRISE: bindings.hyperdrive({
-				id: "00000000000000000000000000000001",
+				id: "b39d67f0af704989b5621642355561e1",
 			}),
 			// Per-company settings cache (step 07); keys always start org:<orgId>:.
 			SETTINGS_KV: bindings.kv({
-				id: "00000000000000000000000000000000",
+				id: "cc48a61997ff4d5184de4ffcc644caef",
 			}),
 			ORDER_IMPORTS: bindings.queue({
 				name: "learn-mcp-step-17-order-imports",
