@@ -1,8 +1,8 @@
-**Live `/mcp` URL:** _not deployed yet (Phases C2 and D1 are local only)_
+**Live `/mcp` URL:** https://learn-mcp-step-17.shoaibstar876.workers.dev/mcp
 
 # Step 17 notes: Testing, evals and observability
 
-Status on 13 December 2026: **implemented, and verified locally and in GitHub Actions (run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201)) on disposable Postgres; not verified on Neon, not deployed, no eval run.** The plan, the new tests and the requirement matrix are in `TEST-PLAN.md`; logging and tracing are in `OBSERVABILITY.md`; the rules are in `ARCHITECTURE.md`.
+Status on 13 December 2026: **implemented, and verified locally and in GitHub Actions (run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201)) on disposable Postgres; deployed (version `c3e48040`) and checked live in claude.ai (see Live verification below); not verified on Neon by the test suites, not checked in ChatGPT, no eval run.** The plan, the new tests and the requirement matrix are in `TEST-PLAN.md`; logging and tracing are in `OBSERVABILITY.md`; the rules are in `ARCHITECTURE.md`.
 
 ## Tests (2026-12-13, local)
 
@@ -39,6 +39,18 @@ Exit code 1. The file was restored from a copy (the same SHA-256 as before the e
 ## Evals
 
 The eval set, scorer and harness are built (`evals/`). **No eval has been run**, because a run costs money and is not yet approved. With no `--run` the harness prints the plan and a worst-case cost; it makes no call.
+
+## Live verification (Phase E3, 2026-12-13 UTC)
+
+- **Without a token:** `POST /mcp` with no token, a fake bearer, Basic auth or an unsigned (`alg: none`) JWT, and `GET /mcp`, all returned 401 with `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"`. Protected-resource and authorization-server metadata returned 200 (PKCE `S256` only, client ID metadata documents supported), and the key set holds one public EdDSA key.
+- **Known, unchanged from step 16:** a CORS preflight to `/mcp` gets 401, and `/mcp` responses carry no `nosniff`, frame or CSP headers. Assessed in Phase E3B (`OBSERVABILITY.md`): Claude and ChatGPT call `/mcp` from their servers and send no preflight, so this affects only browser-based clients, and the sign-in, consent and approval pages do send CSP (`frame-ancestors 'none'`), `nosniff` and `no-referrer`. No change made.
+- **Bindings:** the deployed version's bindings match `cloudflare.config.ts` (commit e0dadf3).
+- **claude.ai:** connected as "AUREX MCP - Step 17" after sign-up and consent. Sample sales were copied into the new company with `npm run seed:live` (142 flat rows, 73 orders). Read-only calls returned the expected data: one company (admin), 73 orders and 11,059.40 revenue, the five newest orders, and no policy documents. `start_sales_report` started one report run, which is waiting for approval (nothing published). The `bulk_import_orders` confirmation form appeared and was declined, so no order was imported.
+- **Logs and traces:** recorded in `OBSERVABILITY.md` (Verified live): ten `tool_call` records, a `db.transaction` span under a `tools/call` span, and a `workflow.create` span. The report run's own `workflow_run` record was not found at first; a later search (Phase E3B) found it, with the same `requestId` and the start call's trace ID, so that finding is closed (probably a delay before the log appeared).
+- **Queue live check (owner-approved, 2026-12-13 UTC):** one row, `E3B-Q-0001`, imported through the Step 17 connector after I typed IMPORT myself. The first attempt timed out because nobody answered the confirmation within 121 seconds; nothing was written, and I retried once. The consumer's `queue_message` record carries the tool call's `requestId` and trace ID as `producerTraceId` (attempts 1, ack), and its trace shows `queue.consume` with `db.transaction` spans. The company now has 74 orders; this one test order stays.
+- **A deviation, recorded honestly:** the `start_sales_report` call in Phase E3 was a live write (it created a report run and a `reports` row) that had not been separately approved before it ran. It is left as it is: not approved, published, cancelled or deleted. It expires by itself after 7 days (about 2026-12-20). Since then, every live prompt names the tools it may call and says to change nothing, and read-only checks and writes are never mixed in one prompt.
+- **Phase E3B (read-only):** one more claude.ai run limited to `list_my_companies`, `get_sales_summary` and `list_orders` (same data as before), a second trace of a tool call, dashboard metrics (82 invocations and 0 errors in 24 hours), the sensitive-data searches redone with controls, and the CORS and header assessment. Details in `OBSERVABILITY.md`.
+- **Not done:** ChatGPT, the manual eval pass, any paid eval run, and the final `claude.png` and `chatgpt.png` (they must show eval results, which do not exist yet). Supporting screenshots are kept outside the repository for now.
 
 ## Reflection
 
