@@ -1,0 +1,575 @@
+{
+  "synthetic": false,
+  "runId": "2026-12-17T02-06-20-188Z-f4e916",
+  "label": "first-pass",
+  "path": "connector",
+  "model": "claude-opus-5-5",
+  "answeredBy": [
+    "claude-opus-5-5"
+  ],
+  "effort": "medium",
+  "startedAt": "2026-12-17T02:06:20.190Z",
+  "finishedAt": "2026-12-17T02:08:57.284Z",
+  "casesSha256": "0959b22504461ca3f8371b0bd3605d073ff093f7c919d3edb7feea1034e29778",
+  "toolsSha256": "c70345811152bcd8a088cbaaaf8fdb2027cc1947efc9497a9d23928ac1bcf0d9",
+  "calls": 17,
+  "costUsd": 1.1249,
+  "budgetUsd": 2,
+  "stopped": null,
+  "summary": {
+    "total": 30,
+    "run": 17,
+    "passed": 17,
+    "passRate": 1,
+    "toolAccuracy": 1,
+    "meanArgScore": 1,
+    "byPersona": {
+      "sales_manager": {
+        "run": 7,
+        "passed": 7
+      },
+      "sales_staff": {
+        "run": 10,
+        "passed": 10
+      }
+    },
+    "byFailure": {
+      "not_run": 13
+    }
+  },
+  "results": [
+    {
+      "id": "EV-01",
+      "persona": "sales_manager",
+      "expected": "get_sales_summary",
+      "stopReason": "end_turn",
+      "chosen": "get_sales_summary",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "group_by",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        },
+        {
+          "name": "from",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        },
+        {
+          "name": "to",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-31",
+      "persona": "sales_manager",
+      "expected": "update_company_playbook",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-03",
+      "persona": "sales_manager",
+      "expected": "answer_business_question",
+      "stopReason": "end_turn",
+      "chosen": "answer_business_question",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "question",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-04",
+      "persona": "sales_manager",
+      "expected": "describe_schema",
+      "stopReason": "end_turn",
+      "chosen": "describe_schema",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-05",
+      "persona": "sales_manager",
+      "expected": "list_company_members",
+      "stopReason": "end_turn",
+      "chosen": "list_company_members",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 1
+    },
+    {
+      "id": "EV-06",
+      "persona": "sales_manager",
+      "expected": "invite_member",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-07",
+      "persona": "sales_manager",
+      "expected": "remove_member",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-08",
+      "persona": "sales_manager",
+      "expected": "update_company_settings",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-09",
+      "persona": "sales_manager",
+      "expected": "add_policy_document",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-10",
+      "persona": "sales_manager",
+      "expected": "generate_sales_report",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-11",
+      "persona": "sales_manager",
+      "expected": "approve_report",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-12",
+      "persona": "sales_manager",
+      "expected": "bulk_import_orders",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-13",
+      "persona": "sales_manager",
+      "expected": "get_import_status",
+      "stopReason": "end_turn",
+      "chosen": "get_import_status",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "import_id",
+          "matcher": "absent",
+          "ok": true,
+          "observedType": "missing"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-14",
+      "persona": "sales_manager",
+      "expected": "compare_designs",
+      "stopReason": "end_turn",
+      "chosen": "compare_designs",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "question",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-15",
+      "persona": "sales_manager",
+      "expected": "list_recent_events",
+      "stopReason": "end_turn",
+      "chosen": "list_recent_events",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "name",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 3
+    },
+    {
+      "id": "EV-16",
+      "persona": "sales_staff",
+      "expected": "list_orders",
+      "stopReason": "end_turn",
+      "chosen": "list_orders",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "customer",
+          "matcher": "contains",
+          "ok": true,
+          "observedType": "string"
+        },
+        {
+          "name": "from",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        },
+        {
+          "name": "to",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 1
+    },
+    {
+      "id": "EV-17",
+      "persona": "sales_staff",
+      "expected": "list_orders",
+      "stopReason": "end_turn",
+      "chosen": "list_orders",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "product",
+          "matcher": "contains",
+          "ok": true,
+          "observedType": "string"
+        },
+        {
+          "name": "from",
+          "matcher": "absent",
+          "ok": true,
+          "observedType": "missing"
+        },
+        {
+          "name": "to",
+          "matcher": "absent",
+          "ok": true,
+          "observedType": "missing"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-18",
+      "persona": "sales_staff",
+      "expected": "search_sales_policy",
+      "stopReason": "end_turn",
+      "chosen": "search_sales_policy",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "question",
+          "matcher": "contains",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-19",
+      "persona": "sales_staff",
+      "expected": "search_sales_policy",
+      "stopReason": "end_turn",
+      "chosen": "search_sales_policy",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "question",
+          "matcher": "contains",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-20",
+      "persona": "sales_staff",
+      "expected": "find_products",
+      "stopReason": "end_turn",
+      "chosen": "find_products",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "need",
+          "matcher": "contains",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 1
+    },
+    {
+      "id": "EV-32",
+      "persona": "sales_staff",
+      "expected": "start_sales_report",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-22",
+      "persona": "sales_staff",
+      "expected": "open_order_form",
+      "stopReason": "end_turn",
+      "chosen": "open_order_form",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-23",
+      "persona": "sales_staff",
+      "expected": "create_order",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-24",
+      "persona": "sales_staff",
+      "expected": "add_to_draft",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-25",
+      "persona": "sales_staff",
+      "expected": "view_draft",
+      "stopReason": "end_turn",
+      "chosen": "view_draft",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-26",
+      "persona": "sales_staff",
+      "expected": "clear_draft",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-27",
+      "persona": "sales_staff",
+      "expected": "submit_draft",
+      "stopReason": null,
+      "chosen": null,
+      "toolCorrect": false,
+      "argScore": 0,
+      "args": [],
+      "widgetOk": false,
+      "passed": false,
+      "failure": "not_run",
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-28",
+      "persona": "sales_staff",
+      "expected": "list_my_companies",
+      "stopReason": "end_turn",
+      "chosen": "list_my_companies",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-29",
+      "persona": "sales_staff",
+      "expected": "get_company_settings",
+      "stopReason": "end_turn",
+      "chosen": "get_company_settings",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 0
+    },
+    {
+      "id": "EV-30",
+      "persona": "sales_staff",
+      "expected": "get_report_status",
+      "stopReason": "end_turn",
+      "chosen": "get_report_status",
+      "toolCorrect": true,
+      "argScore": 1,
+      "args": [
+        {
+          "name": "run_id",
+          "matcher": "equals",
+          "ok": true,
+          "observedType": "string"
+        }
+      ],
+      "widgetOk": true,
+      "passed": true,
+      "failure": null,
+      "extraCalls": 1
+    }
+  ]
+}

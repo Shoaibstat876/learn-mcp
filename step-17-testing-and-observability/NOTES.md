@@ -2,7 +2,7 @@
 
 # Step 17 notes: Testing, evals and observability
 
-Status on 13 December 2026: **implemented, and verified locally and in GitHub Actions (run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201)) on disposable Postgres; deployed (version `c3e48040`) and checked live in claude.ai (see Live verification below); not verified on Neon by the test suites, not checked in ChatGPT, no eval run.** The plan, the new tests and the requirement matrix are in `TEST-PLAN.md`; logging and tracing are in `OBSERVABILITY.md`; the rules are in `ARCHITECTURE.md`.
+Status on 17 December 2026: **implemented, and verified locally and in GitHub Actions (run [49127043201](https://github.com/Shoaibstat876/learn-mcp/actions/runs/49127043201)) on disposable Postgres; deployed (version `c3e48040`) and checked live in claude.ai (see Live verification below); not verified on Neon by the test suites, not checked in ChatGPT; both automated evals run on 17 December (see Evals below), manual eval pass not done.** The plan, the new tests and the requirement matrix are in `TEST-PLAN.md`; logging and tracing are in `OBSERVABILITY.md`; the rules are in `ARCHITECTURE.md`.
 
 ## Tests (2026-12-13, local)
 
@@ -38,7 +38,28 @@ Exit code 1. The file was restored from a copy (the same SHA-256 as before the e
 
 ## Evals
 
-The eval set, scorer and harness are built (`evals/`). **No eval has been run**, because a run costs money and is not yet approved. With no `--run` the harness prints the plan and a worst-case cost; it makes no call.
+The eval set, scorer and harness are built (`evals/`). With no `--run` the harness prints the plan and a worst-case cost; it makes no call. Both automated paths were run once on 17 December 2026 (UTC), each after owner approval, with Claude Opus 5.5 at medium effort, no retries, and an API key from a separate workspace limited to USD 6:
+
+| Path | What it checks | Cases run | Passed | Cost | Results |
+| --- | --- | --- | --- | --- | --- |
+| Choice | The first tool picked; no tool runs | 30 | **27** (tool accuracy 0.90) | USD 1.40 | `evals/results/first-pass-choice-2026-12-17T01-54-40-071Z-adf30f.md` |
+| Connector | Read-only calls to the live server through the MCP connector | 17 | **17** (tool accuracy 1.00) | USD 1.12 | `evals/results/first-pass-connector-2026-12-17T02-06-20-188Z-f4e916.md` |
+
+The Console showed the same total, USD 2.53. The 13 cases that write or start a report are `not_run` on the connector path by design, so only the choice path covers them.
+
+**The three misses, all on the choice path.** Expected answers and tool descriptions were not changed after the run.
+
+| Case | Expected | What Claude did first | Reading |
+| --- | --- | --- | --- |
+| EV-11 | `approve_report` | `get_report_status` | The description says to check the report with `get_report_status` first |
+| EV-27 | `submit_draft` | `view_draft` | The description says to confirm the contents first, and that `view_draft` shows them |
+| EV-31 | `update_company_playbook` | Called no tool | The description asks for the whole playbook and the prompt gave two parts. The harness does not store the reply, so the reason is not confirmed |
+
+The choice path scores only the first tool call, so a check before a write counts as a miss. The manual pass is where the full conversation can be checked.
+
+**Isolation of the connector run.** It used a separate eval user, whose own company holds a copy of the synthetic demo sales, and a one-hour token with `stockroom:read` only. Before the run, that token listed only the eval company, and the server refused a write tool (`clear_draft`) with 403 `insufficient_scope`. Afterwards my company still had 74 orders and 11,061.00 revenue, and the eval company its 73 orders. The demo copy has no embeddings, so this run says nothing about the quality of search results.
+
+**Tool-set review:** not done yet; it is my decision to make from these results and the manual pass.
 
 ## Live verification (Phase E3, 2026-12-13 UTC)
 
@@ -50,7 +71,7 @@ The eval set, scorer and harness are built (`evals/`). **No eval has been run**,
 - **Queue live check (owner-approved, 2026-12-13 UTC):** one row, `E3B-Q-0001`, imported through the Step 17 connector after I typed IMPORT myself. The first attempt timed out because nobody answered the confirmation within 121 seconds; nothing was written, and I retried once. The consumer's `queue_message` record carries the tool call's `requestId` and trace ID as `producerTraceId` (attempts 1, ack), and its trace shows `queue.consume` with `db.transaction` spans. The company now has 74 orders; this one test order stays.
 - **A deviation, recorded honestly:** the `start_sales_report` call in Phase E3 was a live write (it created a report run and a `reports` row) that had not been separately approved before it ran. It is left as it is: not approved, published, cancelled or deleted. It expires by itself after 7 days (about 2026-12-20). Since then, every live prompt names the tools it may call and says to change nothing, and read-only checks and writes are never mixed in one prompt.
 - **Phase E3B (read-only):** one more claude.ai run limited to `list_my_companies`, `get_sales_summary` and `list_orders` (same data as before), a second trace of a tool call, dashboard metrics (82 invocations and 0 errors in 24 hours), the sensitive-data searches redone with controls, and the CORS and header assessment. Details in `OBSERVABILITY.md`.
-- **Not done:** ChatGPT, the manual eval pass, any paid eval run, and the final `claude.png` and `chatgpt.png` (they must show eval results, which do not exist yet). Supporting screenshots are kept outside the repository for now.
+- **Not done:** ChatGPT, the manual eval pass, and the final `claude.png` and `chatgpt.png` (the automated eval results they must show exist since 17 December). Supporting screenshots are kept outside the repository for now.
 
 ## Reflection
 
